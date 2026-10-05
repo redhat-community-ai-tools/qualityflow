@@ -3,6 +3,18 @@
 version: "2.0"
 
 routes:
+  - project: "cnv"
+    jira_prefixes:
+      - "CNV"
+      - "VIRTSTRAT"   # feature-level tickets; their epics are CNV-*
+      - "OCPSTRAT"    # OpenShift-wide features the team's STPs track
+      - "CORENET"     # OpenShift networking tickets the network STPs track
+      - "KNIP"        # requirement tickets the tests' docstrings link (moved from Polarion)
+    github_repos:
+      - "kubevirt/kubevirt"
+      - "RedHatQE/openshift-python-wrapper"
+      - "RedHatQE/openshift-virtualization-tests"
+
   - project: "example"
     jira_prefixes:
       - "MYPROJ"
