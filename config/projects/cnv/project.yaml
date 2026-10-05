@@ -1,0 +1,47 @@
+# QualityFlow Project Configuration — CNV (OpenShift Virtualization)
+
+project_id: "cnv"
+display_name: "OpenShift Virtualization (CNV)"
+description: "Container-Native Virtualization / KubeVirt QE test planning"
+
+feature_toggles:
+  test_strategy: "auto"    # detect language/framework from the repo under test
+  stp_generation: true
+  std_generation: true
+  stp_review: true
+  std_review: true
+  lsp_analysis: true
+  pii_sanitization: true
+  # openshift-virtualization-tests dropped the flake8 PolarionIds plugin (PID001) on
+  # 2026-10-13, and its check-linter-directives hook now refuses every new `noqa`
+  # (AGENTS.md). A stub with `# noqa: PID001` fails that repo's pre-commit, so off.
+  polarion_lint: false
+
+# openshift-virtualization-tests marks every docstring-only (not yet automated)
+# test with @pytest.mark.manual (docs/SOFTWARE_TEST_DESCRIPTION.md), so every
+# Python STD stub carries it; /generate-tests drops it from implemented tests.
+stub_marks: [manual]
+
+# First line of every CNV STP — the design-docs template's own header.
+stp_document:
+  header: "Openshift-virtualization-tests Test plan"
+
+# The review bot on the design-docs PRs. Its findings are read with people's
+# comments, and an STP's PR opens as a draft until it is done or people are
+# asked. Nothing is fixed on a PR by itself: pr_autofix is off.
+pr_review_bots: ["coderabbitai[bot]"]
+
+# Scenarios are classified by the CNV tiers, not auto mode's test types. The STP
+# names no tier: it is in the scenario tiers file, with the reason. Labels only
+# — code generation stays auto-detected pytest in openshift-virtualization-tests,
+# where every test is tier2 unless marked (its conftest.py); Tier 3 stubs and
+# tests get the marker below. Definitions condensed from the design-docs
+# docs/testing-tiers.md, which the classifier also reads (repo_rules.testing_tiers).
+scenario_tiers:
+  - tier: "Tier 1"
+    description: "Single feature or component in isolation on a cluster: lifecycle, API validation, one migration, one hotplug, one snapshot. No multi-feature integration, upgrade or scale."
+  - tier: "Tier 2"
+    description: "Complete user workflows and multi-feature integration from the user's perspective: VM with storage and network together, migration with workload, upgrade paths, disaster recovery, RBAC workflows."
+  - tier: "Tier 3"
+    description: "Any scope whose execution cost is too high for standard CI: Windows guests, large-scale or concurrent operations, non-default storage backends, long-running soak."
+    marker: "tier3"

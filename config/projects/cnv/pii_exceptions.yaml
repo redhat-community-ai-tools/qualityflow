@@ -1,0 +1,29 @@
+# PII Sanitization Exceptions
+# Names listed here are allowed in generated documents without replacement.
+# The pii-sanitizer skill uses these to avoid masking legitimate project names.
+
+allowed_product_names:
+  - "Kubernetes"
+  - "OpenShift"
+  - "OpenShift Virtualization"
+  - "KubeVirt"
+
+allowed_project_names:
+  - "Go"
+  - "Python"
+  - "pytest"
+
+allowed_technical_standards: []
+
+# Public sites the team's STPs link to; without these the links are rewritten
+# to node-N.example.com. issues.redhat.com is Jira's older address. Never add
+# redhat.com itself: it would let internal lab hostnames through.
+allowed_hosts:
+  - "issues.redhat.com"
+  - "access.redhat.com"
+  - "docs.redhat.com"
+  - "docs.google.com"
+
+vendor_replacements:
+  cloud: "Cloud Provider"
+  hardware: "Hardware Vendor"
