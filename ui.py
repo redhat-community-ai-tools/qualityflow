@@ -859,12 +859,17 @@ def _safe_dest(dest: str) -> str:
     return "/" if not dest.startswith("/") or dest[:2] in ("//", "/\\") else dest
 
 
+_API_KEY_403_DETAIL = ("Dashboard API key rejected (missing or invalid X-API-Key). "
+                       "This is the shared server key set in Settings → Dashboard API "
+                       "key — not your Jira or GitHub token.")
+
+
 def _require_api_key(x_api_key: str = Header(default="")):
     """Verify the API key for write endpoints. No-op in local mode (no key set)."""
     if not _API_KEY:
         return  # Local development — no auth required
     if not x_api_key or not hmac.compare_digest(x_api_key, _API_KEY):
-        raise HTTPException(403, "Invalid or missing API key")
+        raise HTTPException(403, _API_KEY_403_DETAIL)
 
 
 _MAX_COVERAGE_BYTES = 10 * 1024 * 1024
@@ -898,7 +903,7 @@ def _check_api_key_or_origin(request: Request, x_api_key: str):
     if not _API_KEY:
         return
     if not x_api_key or not hmac.compare_digest(x_api_key, _API_KEY):
-        raise HTTPException(403, "Invalid or missing API key")
+        raise HTTPException(403, _API_KEY_403_DETAIL)
 
 
 # ---------------------------------------------------------------------------

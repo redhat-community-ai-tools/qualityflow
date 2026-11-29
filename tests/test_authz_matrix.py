@@ -128,6 +128,15 @@ def test_wrong_api_key_is_rejected(method, path, url):
     assert resp.status_code == 403, f"{method} {path} accepted a WRONG API key: {resp.status_code} {resp.text[:200]}"
 
 
+def test_api_key_403_names_the_dashboard_key():
+    """The 403 must say *dashboard* key: a user who just typed their Jira token
+    into Settings reads "Invalid or missing API key" as that token being
+    rejected and debugs credentials that were never the problem."""
+    resp = client.post("/api/whoami", json={})
+    assert resp.status_code == 403
+    assert "Dashboard API key" in resp.json()["detail"], resp.text[:200]
+
+
 @pytest.mark.parametrize("method,path,url", ROUTES, ids=IDS)
 def test_forged_origin_headers_are_rejected(method, path, url):
     """Referer/Origin/Host are attacker-controlled; they must not stand in for the key."""
