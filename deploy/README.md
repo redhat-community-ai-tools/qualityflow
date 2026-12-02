@@ -142,6 +142,26 @@ peer dashboards use the second Route,
 `<release>-api`, with the team key: it skips the login, so reads there are open (as they are
 everywhere without the cluster login) and changes still need a key.
 
+### Whose ticket it is
+
+Once people sign in under their own name, a ticket's work belongs to one person: whoever
+started it, or else whoever first ran a phase of it. Only the owner can edit its documents,
+run or reset phases, push or close its PR, or delete it. Anyone else gets a message naming the
+owner. The ticket's page shows the owner and a **Share** link, where the owner lists the
+people who may also change it. Reviewing stays open to everyone signed in: adding a note,
+approving, rejecting.
+
+The rule guards against accidents, so there is a deliberate way round it: **Take over** on the
+ticket's page makes you its owner, for when the owner is away or the ticket was started under
+another name. The previous owner keeps access and the audit log records it.
+
+- A ticket no named person has run yet (for example, one made with the team key) is open
+  until someone runs a phase of it under their own name.
+- The team key passes this check, so CI uploads and peer dashboards keep working. It names no
+  one, so a dashboard where everybody uses the team key has no owners.
+- `QF_ADMINS` (comma-separated usernames or emails) lists people who may change any ticket.
+  When it is set, only they can take a ticket over. `QF_OWNER_ONLY=0` switches the rule off.
+
 ## SSO / OIDC login
 
 By default writes are gated by `QUALITYFLOW_API_KEY` and reads are anonymous. To have people
@@ -495,6 +515,8 @@ container-readiness change; CLI flags (`--host`/`--port`) still override the env
 | `QF_AUTH_GITHUB_ORG` | A person's own GitHub token signs them in when they are a member of this organization | unset | No |
 | `QF_AUTH_ALLOWED_DOMAINS` | Comma-separated email domains the Jira and personal-key ways accept | unset (any) | No |
 | `QF_PROXY_SECRET` | Cluster login: the password the oauth-proxy passes with the signed-in user (chart generates it) | unset | No |
+| `QF_OWNER_ONLY` | A ticket's documents and runs can be changed only by its owner and the people the owner shared it with ("Whose ticket it is" above). `0` switches it off | `1` | No |
+| `QF_ADMINS` | Comma-separated usernames or emails of people who may change any ticket. When set, only they can take a ticket over | unset (anyone signed in can take over) | No |
 | `QF_DEV` | Unauthenticated-writes mode — the only thing this toggles is letting `ui.py` start with no sign-in way set | unset | No |
 | `QF_HOST` | Bind address (env; `--host` overrides) | `0.0.0.0` | No |
 | `PORT` | Listen port (env; `--port` overrides) | `8420` | No |
