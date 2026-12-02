@@ -175,9 +175,13 @@ PreToolUse hook from `/app/.claude/settings.json`; Codex runs get an instruction
 
 On a shared server (API key or SSO on) each run uses only the clicking member's own
 Jira/GitHub/Cursor/Codex/Vertex credentials: the pod's own tokens are stripped from the
-run's environment. Known limit: every run shares the dashboard's UID, so a run's agent
-can still read the dashboard process's environment through `/proc`; the fix is a
-separate UID or one Kubernetes Job per run.
+run's environment. The dashboard's own secrets (the team key, the session and login
+secrets, the Slack webhook, the coverage tokens) stay inside its process: at startup it
+drops them from its environment, so nothing it starts inherits them, and on Linux it hides
+its process from `/proc` reads by other processes. Known limit: every run shares the
+dashboard's UID, so two runs going at once can still read each other's credentials through
+`/proc`, and a run can read files the dashboard can; the fix is a separate UID or one
+Kubernetes Job per run. Until then, `QF_MAX_CONCURRENT_RUNS=1` removes the first part.
 
 The image also ships the Cursor CLI (`agent`, pinned by version — see the
 Containerfile comment on why the upstream `cursor.com/install` script can't be

@@ -477,6 +477,31 @@ def _get_git_short_hash() -> str:
         return os.environ.get("QF_COMMIT", "unknown")
 
 
+def _seal_server_secrets() -> None:
+    """Keep the server's own secrets inside this process (#213).
+
+    A run's agent has a shell under the dashboard's user, so whatever sits in
+    a process's environment is one `cat /proc/<pid>/environ` away from it. By
+    the time the server starts, each secret is in a module constant, so:
+    - drop them from os.environ: nothing the dashboard starts from here on
+      (git, the language servers, a run) inherits them;
+    - mark this process non-dumpable (Linux): its /proc/<pid>/environ and
+      /proc/<pid>/mem become unreadable to other processes of the same user.
+    That covers the server's secrets. Two runs going at once can still read
+    each other's credentials: that takes a pod per run."""
+    import pipeline_runner
+    for var in pipeline_runner._SERVER_SECRET_VARS:
+        os.environ.pop(var, None)
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+        if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE, off
+            raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE) failed")
+    except Exception as e:
+        logger.warning("Could not hide this process's environment from other processes: %s", e)
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     """Startup: reconciliation, background git-sync loop, and banner.
@@ -485,6 +510,7 @@ async def _lifespan(_app: FastAPI):
     first interval wait) — never inline here. A black-holed remote used to keep
     uvicorn from binding at all, so /healthz was refused for as long as git hung
     and the kubelet crash-looped the pod."""
+    _seal_server_secrets()  # first: before anything is started that would inherit them
     commit = _get_git_short_hash()
     # ponytail: a phase can only be "in_progress" while a background thread is
     # running it, tracked in the in-memory _running_tasks dict — a restart
