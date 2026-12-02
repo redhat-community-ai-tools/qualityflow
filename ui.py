@@ -1148,9 +1148,12 @@ def _write_identity(request: Request, x_api_key: str = "", network: bool = True)
     h = request.headers
     # The cluster login (oauth-proxy) passes the signed-in user as HTTP Basic
     # auth with a password only it and we know, so a request that went round
-    # it can't claim a user. Not X-Forwarded-User/-Email: the proxy leaves a
-    # client's own copy of -Email in place when the user has no email, and
-    # uvicorn rewrites the peer address from X-Forwarded-For.
+    # it can't claim a user. The Basic user is only the part of the cluster
+    # username before "@"; the whole username comes in X-Forwarded-Email. That
+    # header alone proves nothing (the proxy leaves a client's own copy in
+    # place for a user with no email, e.g. one from its password file), so it
+    # counts only next to the proxy's password and only when it names the same
+    # user. A user with no "@" gets "<name>@cluster.local", which is no email.
     auth = h.get("authorization", "")
     if _PROXY_SECRET and auth.lower().startswith("basic "):
         try:
@@ -1159,6 +1162,10 @@ def _write_identity(request: Request, x_api_key: str = "", network: bool = True)
             user, password = "", ""
         if user and password and hmac.compare_digest(password.encode(), _PROXY_SECRET.encode()):
             email = user.lower() if "@" in user else ""
+            forwarded = h.get("x-forwarded-email", "").strip().lower()
+            name, _, domain = forwarded.partition("@")
+            if not email and name == user.lower() and domain and "@" not in domain and domain != "cluster.local":
+                email = forwarded
             return who(email or user, user, email, "proxy")
     key = (x_api_key or h.get("x-api-key", "")).strip()
     if not key and h.get("authorization", "").lower().startswith("bearer "):

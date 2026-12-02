@@ -136,7 +136,9 @@ it, so people see the cluster's login page; only those who can `get services` in
 can sign in. The proxy passes the user on with a password only it and the dashboard know
 (`QF_PROXY_SECRET`, generated into the Secret), so a request that goes round the proxy can't
 claim a user, and its cookie is SameSite=lax; the dashboard also refuses a change signed in
-this way unless it comes from its own pages. CI and peer dashboards use the second Route,
+this way unless it comes from its own pages. Changes are recorded under the person's whole
+cluster username (`ada@example.com` when the cluster's login gives emails, else `ada`). CI and
+peer dashboards use the second Route,
 `<release>-api`, with the team key: it skips the login, so reads there are open (as they are
 everywhere without the cluster login) and changes still need a key.
 
