@@ -179,6 +179,9 @@ run's environment. Known limit: every run shares the dashboard's UID, so a run's
 can still read the dashboard process's environment through `/proc`; the fix is a
 separate UID or one Kubernetes Job per run.
 
+The image ships the GitHub CLI (`gh`, pinned by version and digest): the past-signers
+lookup and the PR skills use it, with the clicking member's own token.
+
 The image also ships the Cursor CLI (`agent`, pinned by version — see the
 Containerfile comment on why the upstream `cursor.com/install` script can't be
 pinned directly), `.cursor/` slash commands from the same `deploy.py --target

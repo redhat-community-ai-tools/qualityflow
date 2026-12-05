@@ -156,3 +156,23 @@ def test_image_installs_a_pinned_verified_rtk_and_wires_it_for_claude_and_codex(
     assert "> /app/AGENTS.md" in text
     # After deploy.py, which creates /app/.claude.
     assert text.index("deploy.py --target both") < text.index("\"command\": \"rtk hook claude\"")
+
+
+def test_image_ships_the_github_cli_that_runs_shell_out_to():
+    """past_signers.py reads the design-docs repo through `gh api`, the PR
+    skills and commands tell the agent to use `gh`, and pipeline_runner hands
+    each run the member's token as GH_TOKEN for it. The image had no `gh`: a
+    dashboard run lost its past-signers list and fell back to stored snapshots
+    for PR data, with only a line in the run's output to show for it. Pinned
+    by version and digest, like the other downloaded tools."""
+    text = (ROOT / "Containerfile").read_text()
+    assert re.search(r"^ARG GH_CLI_VERSION=\d+\.\d+\.\d+$", text, re.M)
+    for arch in ("AMD64", "ARM64"):
+        assert re.search(rf"^ARG GH_CLI_SHA256_{arch}=[0-9a-f]{{64}}$", text, re.M), arch
+    assert 'echo "${GH_SHA256}  /tmp/gh/gh.tar.gz" | sha256sum -c -' in text  # never installs unverified
+    assert "install -m 0755 /tmp/gh/bin/gh /usr/local/bin/gh" in text
+    assert "GH_NO_UPDATE_NOTIFIER=1" in text and "GH_PROMPT_DISABLED=1" in text  # a run is headless
+    # Derived, so the image and the scripts cannot drift apart again either way.
+    users = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "skills").rglob("*.py")
+                   if re.search(r'\[\s*"gh"', p.read_text()))
+    assert users, "nothing shells out to gh any more: drop it from the image"
