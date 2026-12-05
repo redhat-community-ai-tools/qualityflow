@@ -192,6 +192,34 @@ RUN case "$(uname -m)" in \
     ln -s "/usr/local/share/cursor-agent/versions/${CURSOR_AGENT_VERSION}/cursor-agent" /usr/local/bin/agent && \
     ln -s "/usr/local/share/cursor-agent/versions/${CURSOR_AGENT_VERSION}/cursor-agent" /usr/local/bin/cursor-agent
 
+# GitHub CLI. Runs shell out to it: skills/project-resolver/past_signers.py reads
+# the design-docs repo through `gh api`, and the PR skills and commands tell
+# the agent to use `gh`. pipeline_runner already hands each run the member's
+# own token as GH_TOKEN for it. Without the binary every dashboard run lost
+# its past-signers list and fell back to stored snapshots for PR data.
+# Bump GH_CLI_VERSION and both digests together (`gh api
+# repos/cli/cli/releases/tags/vX --jq '.assets[]|"\(.name) \(.digest)"'`); the
+# build fails on a digest mismatch, never installs unverified.
+ARG GH_CLI_VERSION=2.105.0
+ARG GH_CLI_SHA256_AMD64=79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
+ARG GH_CLI_SHA256_ARM64=b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02
+RUN case "$(uname -m)" in \
+      x86_64|amd64) GH_ARCH=amd64; GH_SHA256="${GH_CLI_SHA256_AMD64}" ;; \
+      aarch64|arm64) GH_ARCH=arm64; GH_SHA256="${GH_CLI_SHA256_ARM64}" ;; \
+      *) echo "unsupported arch for gh: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    mkdir /tmp/gh && \
+    curl -fsSL -o /tmp/gh/gh.tar.gz \
+      "https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/gh_${GH_CLI_VERSION}_linux_${GH_ARCH}.tar.gz" && \
+    echo "${GH_SHA256}  /tmp/gh/gh.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/gh/gh.tar.gz -C /tmp/gh --strip-components=1 && \
+    install -m 0755 /tmp/gh/bin/gh /usr/local/bin/gh && \
+    rm -rf /tmp/gh && \
+    gh --version | grep -q "gh version ${GH_CLI_VERSION} "
+# A run is headless: no update check that phones home, no prompt that waits for a person.
+ENV GH_NO_UPDATE_NOTIFIER=1 \
+    GH_PROMPT_DISABLED=1
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

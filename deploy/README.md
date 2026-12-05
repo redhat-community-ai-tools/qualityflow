@@ -211,6 +211,9 @@ on-cluster coverage collection can drop the token from the dashboard container
 (`automountServiceAccountToken: false`, with the token mounted only into the login sidecar
 when the cluster login is on).
 
+The image ships the GitHub CLI (`gh`, pinned by version and digest): the past-signers
+lookup and the PR skills use it, with the clicking member's own token.
+
 The image also ships the Cursor CLI (`agent`, pinned by version — see the
 Containerfile comment on why the upstream `cursor.com/install` script can't be
 pinned directly), `.cursor/` slash commands from the same `deploy.py --target
