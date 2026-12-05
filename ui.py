@@ -477,6 +477,31 @@ def _get_git_short_hash() -> str:
         return os.environ.get("QF_COMMIT", "unknown")
 
 
+def _seal_server_secrets() -> None:
+    """Keep the server's own secrets inside this process (#213).
+
+    A run's agent has a shell under the dashboard's user, so whatever sits in
+    a process's environment is one `cat /proc/<pid>/environ` away from it. By
+    the time the server starts, each secret is in a module constant, so:
+    - drop them from os.environ: nothing the dashboard starts from here on
+      (git, the language servers, a run) inherits them;
+    - mark this process non-dumpable (Linux): its /proc/<pid>/environ and
+      /proc/<pid>/mem become unreadable to other processes of the same user.
+    That covers the server's secrets. Two runs going at once can still read
+    each other's credentials: that takes a pod per run."""
+    import pipeline_runner
+    for var in pipeline_runner._SERVER_SECRET_VARS:
+        os.environ.pop(var, None)
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+        if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE, off
+            raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE) failed")
+    except Exception as e:
+        logger.warning("Could not hide this process's environment from other processes: %s", e)
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     """Startup: reconciliation, background git-sync loop, and banner.
@@ -485,6 +510,7 @@ async def _lifespan(_app: FastAPI):
     first interval wait) — never inline here. A black-holed remote used to keep
     uvicorn from binding at all, so /healthz was refused for as long as git hung
     and the kubelet crash-looped the pod."""
+    _seal_server_secrets()  # first: before anything is started that would inherit them
     commit = _get_git_short_hash()
     # ponytail: a phase can only be "in_progress" while a background thread is
     # running it, tracked in the in-memory _running_tasks dict — a restart
@@ -726,6 +752,12 @@ _AUTH_GITHUB_ORG = os.environ.get("QF_AUTH_GITHUB_ORG", "").strip()  # own GitHu
 _PROXY_SECRET = os.environ.get("QF_PROXY_SECRET", "").strip()        # cluster login (oauth-proxy)
 _AUTH_ALLOWED_DOMAINS = [d.strip().lower() for d in
                          os.environ.get("QF_AUTH_ALLOWED_DOMAINS", "").split(",") if d.strip()]
+# A ticket's documents and runs are its owner's (_check_owner). QF_OWNER_ONLY=0
+# switches that off. QF_ADMINS (usernames or emails) may change any ticket, and
+# when it is set only they can take a ticket over; unset, anyone signed in can.
+_OWNER_ONLY = os.environ.get("QF_OWNER_ONLY", "1").strip().lower() not in ("0", "false", "no")
+_ADMINS = {a.strip().lower() for a in os.environ.get("QF_ADMINS", "").split(",") if a.strip()}
+_NO_ONE = ("", "api-key", "anonymous")  # recorded when nobody proved who they were
 
 _SSO_CONFIGURED = bool(os.environ.get("OIDC_CLIENT_ID") and os.environ.get("OIDC_CLIENT_SECRET")
                        and (os.environ.get("OIDC_DISCOVERY_URL") or os.environ.get("OIDC_ISSUER")))
@@ -901,9 +933,11 @@ def _reject_oversize_body(request: Request, limit: int) -> None:
         raise HTTPException(413, f"Request body too large. Maximum {limit // (1024 * 1024)} MB.")
 
 
-def _check_api_key_or_origin(request: Request, x_api_key: str):
+def _check_api_key_or_origin(request: Request, x_api_key: str, jira_id: str = ""):
     """Every write endpoint's gate: the caller must prove who they are by one
     of the configured ways (_write_identity). No-op in dev mode (none set).
+    With `jira_id`, the change is to that ticket's documents or runs, which
+    are its owner's (_check_owner).
     (The name predates the other ways; the Referer bypass it once had is gone.)"""
     if not _members_isolated():
         return
@@ -914,17 +948,89 @@ def _check_api_key_or_origin(request: Request, x_api_key: str):
         # The proxy's cookie rides along on any site's form post; the custom
         # headers and the SameSite=lax SSO cookie the other ways use do not.
         raise HTTPException(403, "Changes must come from the dashboard's own pages.")
+    if jira_id:
+        _check_owner(who, jira_id)
 
 
-async def _check_identity(request: Request, x_api_key: str) -> None:
+async def _check_identity(request: Request, x_api_key: str, jira_id: str = "") -> None:
     """_check_api_key_or_origin for async handlers: the Jira and GitHub
     lookups are blocking HTTP calls, so when one is needed it runs in a
     thread, never on the event loop."""
     if (_members_isolated() and _needs_lookup(request)
             and _write_identity(request, x_api_key, network=False) is None):
-        await asyncio.to_thread(_check_api_key_or_origin, request, x_api_key)
+        await asyncio.to_thread(_check_api_key_or_origin, request, x_api_key, jira_id)
     else:
-        _check_api_key_or_origin(request, x_api_key)
+        _check_api_key_or_origin(request, x_api_key, jira_id)
+
+
+def _ticket_owner(state: dict | None) -> tuple[str, str]:
+    """(owner, display name) of a ticket's work: the recorded owner, else
+    whoever first ran a phase of it under their own name. ("", "") when no
+    named person has, and such a ticket is open to everyone signed in."""
+    state = state or {}
+    if str(state.get("owner") or "").lower() not in _NO_ONE:
+        return str(state["owner"]), str(state.get("owner_name") or "")
+    import qf_metrics
+    runs = [a for p in (state.get("phases") or {}).values() if isinstance(p, dict)
+            for a in qf_metrics.phase_attempts(p) if str(a.get("actor") or "").lower() not in _NO_ONE]
+    if not runs:
+        return "", ""
+    # An attempt with no time recorded sorts last ("~" is after every digit).
+    first = min(runs, key=lambda a: str(a.get("started_ts") or a.get("finished_ts") or "~").replace("T", " "))
+    return str(first["actor"]), str(first.get("actor_name") or "")
+
+
+def _pin_owner(state: dict, who: dict | None = None) -> None:
+    """Write the ticket's owner into its state, so it no longer depends on run
+    history: whoever _ticket_owner says, else `who` when they are a named
+    person. A ticket nobody named has touched stays unowned."""
+    owner, name = _ticket_owner(state)
+    if not owner and who and who["actor"].lower() not in _NO_ONE:
+        owner, name = who["actor"], who["actor_name"]
+    if owner:
+        state["owner"], state["owner_name"] = owner, name
+
+
+def _same_person(a: str, b: str) -> bool:
+    """One person under two sign-in ways: the same name, or a short cluster
+    username ("ada") and the email it starts ("ada@example.com")."""
+    a, b = a.strip().lower(), b.strip().lower()
+    if not a or not b:
+        return False
+    return a == b or (("@" in a) != ("@" in b) and a.split("@")[0] == b.split("@")[0])
+
+
+def _check_owner(who: dict, jira_id: str) -> None:
+    """Refuse a change to a ticket's documents or runs by anyone but its owner,
+    the people the owner shared it with, and QF_ADMINS (#225). It guards
+    against accidents between named people, so it applies only where people
+    sign in under their own name: the shared key (CI, peer dashboards, whoever
+    runs this dashboard) passes. Reviewing stays open to everyone: adding a
+    note, approving, rejecting."""
+    if not _OWNER_ONLY or who["source"] == "team_key" or not re.fullmatch(r"[A-Z]+-\d+", jira_id):
+        return
+    state = _read_state(_state_dir(jira_id) / "pipeline_state.yaml") or {}
+    owner, name = _ticket_owner(state)
+    if not owner:
+        return
+    if _is_one_of(who, [owner, *(str(p) for p in state.get("shared_with") or []), *_ADMINS]):
+        return
+    raise HTTPException(403, f"This is {name or owner}'s work, so only they can change it or run things on it. "
+                             "Ask them to share it with you" + (" (Share, on the ticket's page)." if _ADMINS else
+                             ", or take it over (both on the ticket's page)."))
+
+
+def _is_one_of(who: dict, people) -> bool:
+    return any(_same_person(mine, other) for mine in (who["actor"], who["email"]) for other in people)
+
+
+def _owner_identity(request: Request, x_api_key: str, who: dict) -> dict:
+    """Who a ticket is owned under: the name the owner check will see on this
+    person's next change (their sign-in), which is not always the one their
+    run is recorded under (`who`: the Jira account from Settings comes first
+    there). The shared key names no one, so then it is `who`."""
+    signed_in = _write_identity(request, x_api_key)
+    return signed_in if signed_in and signed_in["source"] != "team_key" else who
 
 
 def _needs_lookup(request: Request) -> bool:
@@ -1148,9 +1254,12 @@ def _write_identity(request: Request, x_api_key: str = "", network: bool = True)
     h = request.headers
     # The cluster login (oauth-proxy) passes the signed-in user as HTTP Basic
     # auth with a password only it and we know, so a request that went round
-    # it can't claim a user. Not X-Forwarded-User/-Email: the proxy leaves a
-    # client's own copy of -Email in place when the user has no email, and
-    # uvicorn rewrites the peer address from X-Forwarded-For.
+    # it can't claim a user. The Basic user is only the part of the cluster
+    # username before "@"; the whole username comes in X-Forwarded-Email. That
+    # header alone proves nothing (the proxy leaves a client's own copy in
+    # place for a user with no email, e.g. one from its password file), so it
+    # counts only next to the proxy's password and only when it names the same
+    # user. A user with no "@" gets "<name>@cluster.local", which is no email.
     auth = h.get("authorization", "")
     if _PROXY_SECRET and auth.lower().startswith("basic "):
         try:
@@ -1159,6 +1268,10 @@ def _write_identity(request: Request, x_api_key: str = "", network: bool = True)
             user, password = "", ""
         if user and password and hmac.compare_digest(password.encode(), _PROXY_SECRET.encode()):
             email = user.lower() if "@" in user else ""
+            forwarded = h.get("x-forwarded-email", "").strip().lower()
+            name, _, domain = forwarded.partition("@")
+            if not email and name == user.lower() and domain and "@" not in domain and domain != "cluster.local":
+                email = forwarded
             return who(email or user, user, email, "proxy")
     key = (x_api_key or h.get("x-api-key", "")).strip()
     if not key and h.get("authorization", "").lower().startswith("bearer "):
@@ -2504,6 +2617,9 @@ def get_pipeline(jira_id: str):
     state["feature_toggles"] = toggles
     # The STP folder control shows only where STPs live in a design-docs repo (#231).
     state["docs_repo"] = _get_target_repo(project_id, "design_docs").get("full_name") if project_id else None
+    # Whose work it is, when that limits who can change it (_check_owner).
+    state["owner"], state["owner_name"] = _ticket_owner(state)
+    state["owner_only"] = _OWNER_ONLY and _members_isolated()
     # Gate overlay + gates list for the Approve card — on BOTH state sources
     # (idempotent re-run on the inferred path).
     gates = _get_approval_gates(project_id)
@@ -3703,7 +3819,7 @@ def get_members(project: str = ""):
                 continue
             for a in qf_metrics.phase_attempts(phase):
                 actor = str(a.get("actor") or "").lower()
-                if actor in ("", "api-key", "anonymous"):  # pseudo-actors: nobody verified
+                if actor in _NO_ONE:  # pseudo-actors: nobody verified
                     continue
                 m = members.setdefault(actor, {"email": actor, "name": "", "runs": 0})
                 m["runs"] += 1
@@ -5085,7 +5201,7 @@ async def edit_artifact(jira_id: str, phase: str, request: Request, x_api_key: s
     phase, stp|std). Optimistic lock on base_sha; the pre-edit copy is snapshot
     for "What changed"; the gate decision goes and the review is marked stale."""
     _check_rate_limit(request)
-    await _check_identity(request, x_api_key)
+    await _check_identity(request, x_api_key, jira_id)
     kind = phase
     if not re.match(r"^[A-Z]+-\d+$", jira_id):
         raise HTTPException(400, f"Invalid Jira ID format: {jira_id}")
@@ -6689,9 +6805,11 @@ async def init_pipeline(request: Request, x_api_key: str = Header(default="")):
     # Write initial pipeline_state.yaml
     project_id = _infer_project(jira_id)
     state_file = state_dir / "pipeline_state.yaml"
+    who = await asyncio.to_thread(_actor_identity, request, x_api_key, body, project_id)
+    owner = await asyncio.to_thread(_owner_identity, request, x_api_key, who)
 
     def _init(_data):
-        return {
+        state = {
             "jira_id": jira_id,
             "project": project_id,
             "created": datetime.now(timezone.utc).isoformat(),
@@ -6702,6 +6820,8 @@ async def init_pipeline(request: Request, x_api_key: str = Header(default="")):
                 "codegen": {"status": "not_started"},
             },
         }
+        _pin_owner(state, owner)  # whoever starts a ticket owns its work
+        return state
 
     _atomic_yaml_update(state_file, _init)
 
@@ -7054,7 +7174,7 @@ async def get_runner_models():
 async def run_pipeline_phase(jira_id: str, phase: str, request: Request, x_api_key: str = Header(default="")):
     """Start a pipeline phase in the background. Returns immediately."""
     _check_rate_limit(request)
-    await _check_identity(request, x_api_key)
+    await _check_identity(request, x_api_key, jira_id)
 
     if not re.match(r"^[A-Z]+-\d+$", jira_id):
         raise HTTPException(400, f"Invalid Jira ID: {jira_id}")
@@ -7249,6 +7369,7 @@ async def run_pipeline_phase(jira_id: str, phase: str, request: Request, x_api_k
     # Who clicked: verified server-side from the member's own Jira creds (or SSO)
     # — in a thread, because a cold cache means one HTTP call to Jira.
     who = await asyncio.to_thread(_actor_identity, request, x_api_key, body, project_id)
+    owner = await asyncio.to_thread(_owner_identity, request, x_api_key, who)
 
     key = f"{jira_id}/{phase}"
     # Atomic check-and-set: check + registration in ONE lock acquisition, so two
@@ -7327,6 +7448,8 @@ async def run_pipeline_phase(jira_id: str, phase: str, request: Request, x_api_k
             {"status": "in_progress", "started_ts": datetime.now(timezone.utc).isoformat(),
              "actor": who["actor"], "actor_name": who["actor_name"]},
         )
+        if "owner" not in state:
+            _pin_owner(state, owner)  # an unowned ticket becomes its first named runner's
         state["updated"] = datetime.now(timezone.utc).isoformat()
         return state
 
@@ -7536,7 +7659,7 @@ async def upload_outputs(jira_id: str, request: Request, x_api_key: str = Header
         python-tests/{JIRA_ID}/test_*.py
         state/{JIRA_ID}/pipeline_state.yaml
     """
-    await _check_identity(request, x_api_key)
+    await _check_identity(request, x_api_key, jira_id)
 
     # Validate Jira ID format
     if not re.match(r"^[A-Z]+-\d+$", jira_id):
@@ -7671,7 +7794,7 @@ async def upload_outputs(jira_id: str, request: Request, x_api_key: str = Header
 @app.delete("/api/outputs/{jira_id}")
 async def delete_outputs(jira_id: str, request: Request, x_api_key: str = Header(default="")):
     """Delete all outputs for a Jira ticket. Requires API key."""
-    await _check_identity(request, x_api_key)
+    await _check_identity(request, x_api_key, jira_id)
 
     if not re.match(r"^[A-Z]+-\d+$", jira_id):
         raise HTTPException(400, f"Invalid Jira ID format: {jira_id}")
@@ -8042,7 +8165,7 @@ async def pull_pr_comments(jira_id: str, request: Request, x_api_key: str = Head
     notes, so the next Request changes edits the document with them instead
     of anyone retyping them. Only comments newer than the last pull."""
     _check_rate_limit(request)
-    await _check_identity(request, x_api_key)
+    await _check_identity(request, x_api_key, jira_id)
     _check_notes_phase(jira_id, "stp")
     try:
         body = (await request.json()) or {}
@@ -8100,7 +8223,7 @@ async def request_pr_review(jira_id: str, request: Request, x_api_key: str = Hea
     """Ask people to review the ticket's PR. Peer review is additive: it
     never gates the pipeline — approval stays the dashboard's own gate."""
     _check_rate_limit(request)
-    await _check_identity(request, x_api_key)
+    await _check_identity(request, x_api_key, jira_id)
     try:
         body = (await request.json()) or {}
     except Exception:
@@ -8185,7 +8308,7 @@ async def set_stp_folder(jira_id: str, request: Request, x_api_key: str = Header
     design-docs repo. Its .qualityflow/ applies to the ticket's next STP and STD
     runs (#231): project-resolver reads it from pipeline state."""
     _check_rate_limit(request)
-    _check_api_key_or_origin(request, x_api_key)
+    _check_api_key_or_origin(request, x_api_key, jira_id)
     if not re.match(r"^[A-Z]+-\d+$", jira_id):
         raise HTTPException(400, f"Invalid Jira ID format: {jira_id}")
     try:
@@ -8212,6 +8335,79 @@ async def set_stp_folder(jira_id: str, request: Request, x_api_key: str = Header
     return {"stp_folder": folder or None}
 
 
+@app.post("/api/pipelines/{jira_id}/share")
+async def share_pipeline(jira_id: str, request: Request, x_api_key: str = Header(default="")):
+    """Who besides the owner may change this ticket's documents and run things
+    on it (#225). Body {shared_with: [username or email, ...]}, and optionally
+    {owner: ...} to hand the ticket to someone else. Only the owner, someone it
+    is already shared with, or an admin gets past the gate."""
+    _check_rate_limit(request)
+    await _check_identity(request, x_api_key, jira_id)
+    if not re.match(r"^[A-Z]+-\d+$", jira_id):
+        raise HTTPException(400, f"Invalid Jira ID format: {jira_id}")
+    try:
+        body = (await request.json()) or {}
+    except Exception:
+        body = {}
+    people = body.get("shared_with")
+    new_owner = str(body.get("owner") or "").strip().lower()
+    if not isinstance(people, list):
+        raise HTTPException(400, "shared_with is a list of usernames or emails")
+    people = list(dict.fromkeys(str(p).strip().lower() for p in people if str(p).strip()))
+    if len(people) > 50 or not all(re.fullmatch(r"[^\s,;]{1,254}", p) for p in people + [new_owner or "x"]):
+        raise HTTPException(400, "Each person is one username or email, with no spaces; 50 at most")
+    state_file = _state_dir(jira_id) / "pipeline_state.yaml"
+    if not state_file.exists():
+        raise HTTPException(404, f"No pipeline for {jira_id}")
+
+    def _share(data):
+        _pin_owner(data)
+        if new_owner and not _same_person(new_owner, str(data.get("owner") or "")):
+            data["owner"], data["owner_name"] = new_owner, ""
+        data["shared_with"] = [p for p in people if not _same_person(p, str(data.get("owner") or ""))]
+        return data
+
+    data = _atomic_yaml_update(state_file, _share)
+    _audit("share", _resolve_actor(request, x_api_key), jira_id=jira_id,
+           owner=data.get("owner") or "-", shared_with=",".join(data.get("shared_with") or []) or "-")
+    return {"owner": data.get("owner") or "", "shared_with": data.get("shared_with") or []}
+
+
+@app.post("/api/pipelines/{jira_id}/take-over")
+async def take_over_pipeline(jira_id: str, request: Request, x_api_key: str = Header(default="")):
+    """Make the caller the ticket's owner, on purpose (#225): for when the owner
+    is away, or the ticket was started under another name. The previous owner
+    keeps access, and the audit log records it. Open to everyone signed in
+    under their own name, or only to QF_ADMINS when that is set. The owner
+    rule guards against accidents, and this is no accident."""
+    _check_rate_limit(request)
+    await _check_identity(request, x_api_key)
+    if not re.match(r"^[A-Z]+-\d+$", jira_id):
+        raise HTTPException(400, f"Invalid Jira ID format: {jira_id}")
+    who = await asyncio.to_thread(_write_identity, request, x_api_key)
+    if not who or who["source"] == "team_key":
+        raise HTTPException(400, "Sign in under your own name to take a ticket over.")
+    if _ADMINS and not _is_one_of(who, _ADMINS):
+        raise HTTPException(403, "Only this dashboard's admins can take a ticket over. "
+                                 "Ask its owner to share it with you (Share, on the ticket's page).")
+    state_file = _state_dir(jira_id) / "pipeline_state.yaml"
+    if not state_file.exists():
+        raise HTTPException(404, f"No pipeline for {jira_id}")
+    previous = []
+
+    def _take(data):
+        _pin_owner(data)
+        previous[:] = [str(data.get("owner") or "")]
+        people = [*previous, *(str(p) for p in data.get("shared_with") or [])]
+        data["owner"], data["owner_name"] = who["actor"], who["actor_name"]
+        data["shared_with"] = [p for p in dict.fromkeys(people) if p and not _is_one_of(who, [p])]
+        return data
+
+    data = _atomic_yaml_update(state_file, _take)
+    _audit("take_over", who["actor"], jira_id=jira_id, previous=previous[0] or "-", source=who["source"])
+    return {"owner": data["owner"], "shared_with": data["shared_with"]}
+
+
 @app.post("/api/pipelines/{jira_id}/push-pr")
 async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(default="")):
     """Push pipeline outputs to the team's GitHub repo and open a PR.
@@ -8221,7 +8417,7 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
     Go tests → primary_repo, Python tests → tier2_repo, docs → primary_repo.
     """
     _check_rate_limit(request)
-    await _check_identity(request, x_api_key)
+    await _check_identity(request, x_api_key, jira_id)
 
     if not re.match(r"^[A-Z]+-\d+$", jira_id):
         raise HTTPException(400, f"Invalid Jira ID format: {jira_id}")
@@ -8581,6 +8777,7 @@ async def approve_phase(jira_id: str, phase: str, request: Request, x_api_key: s
     if action not in ("approve", "reject", "unapprove"):
         raise HTTPException(400, f"Invalid action: {action}. Must be 'approve', 'reject' or 'unapprove'")
     if action == "unapprove":
+        await _check_identity(request, x_api_key, jira_id)  # archives what was built from it: the owner's call
         return _unapprove(jira_id, phase, reviewer, comment, bool(body.get("cascade")))
 
     approvals = _read_approvals(jira_id)
@@ -8678,7 +8875,7 @@ def refresh_pr_status(jira_id: str, request: Request, x_api_key: str = Header(de
 @app.post("/api/pipelines/{jira_id}/close-pr")
 async def close_or_reopen_pr(jira_id: str, request: Request, x_api_key: str = Header(default="")):
     """Close or reopen the PR(s) for a pipeline."""
-    await _check_identity(request, x_api_key)
+    await _check_identity(request, x_api_key, jira_id)
     if not re.match(r"^[A-Z]+-\d+$", jira_id):
         raise HTTPException(400, f"Invalid Jira ID format: {jira_id}")
 
@@ -9011,7 +9208,7 @@ def _reset_from(jira_id: str, from_phase: str) -> tuple[list[str], list[str], st
 def reset_pipeline(jira_id: str, from_phase: str, request: Request, x_api_key: str = Header(default="")):
     """Reset a pipeline from a given phase — clears that phase and all downstream outputs."""
     _check_rate_limit(request)
-    _check_api_key_or_origin(request, x_api_key)
+    _check_api_key_or_origin(request, x_api_key, jira_id)
     if not re.match(r"^[A-Z]+-\d+$", jira_id):
         raise HTTPException(400, f"Invalid Jira ID format: {jira_id}")
     if from_phase not in _PHASE_ORDER:
@@ -9036,7 +9233,7 @@ def reset_pipeline(jira_id: str, from_phase: str, request: Request, x_api_key: s
 def delete_pipeline(jira_id: str, request: Request, x_api_key: str = Header(default="")):
     """Delete all outputs for a pipeline. Allowed from dashboard UI or with API key."""
     _check_rate_limit(request)
-    _check_api_key_or_origin(request, x_api_key)
+    _check_api_key_or_origin(request, x_api_key, jira_id)
     if not re.match(r"^[A-Z]+-\d+$", jira_id):
         raise HTTPException(400, f"Invalid Jira ID format: {jira_id}")
     with _ticket_maintenance(jira_id):

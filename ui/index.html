@@ -5361,12 +5361,26 @@ EOF</code></pre>
               'class="text-qf-accent hover:underline">' + (detail.stp_folder ? 'Change' : 'Set') + '</button></div>'
             : '';
 
+        // Whose work the ticket is (#225): only they, and the people they share
+        // it with, can change it. The server decides; this says so up front.
+        var sharedWith = (detail && detail.shared_with) || [];
+        var ownerHtml = (detail && detail.owner_only && detail.owner)
+            ? '<div class="mt-3 text-xs text-qf-muted">Owner: <span class="text-qf-text">' + escapeHtml(detail.owner_name || detail.owner) + '</span>' +
+              (sharedWith.length ? ' · shared with ' + sharedWith.map(escapeHtml).join(', ') : '') +
+              ' · <button onclick="sharePipeline(\'' + escapeHtml(jiraId) + '\', ' + escapeHtml(JSON.stringify(sharedWith.join(', '))) + ')" ' +
+              'class="text-qf-accent hover:underline">Share</button>' +
+              ' · <button onclick="takeOverPipeline(\'' + escapeHtml(jiraId) + '\', ' + escapeHtml(JSON.stringify(detail.owner_name || detail.owner)) + ')" ' +
+              'class="text-qf-accent hover:underline">Take over</button>' +
+              '<div class="mt-1">Only the owner and the people it is shared with can edit it or run things on it. Anyone can add a note or approve.</div></div>'
+            : '';
+
         setHtml(el,
             jiraCardHtml +
             '<div class="mb-8">' +
                 '<h3 class="text-sm font-semibold text-qf-muted uppercase tracking-wider mb-4">Pipeline Progress</h3>' +
                 '<div id="pipelineDots" class="flex items-center gap-2 flex-wrap">' + phaseHtml + '</div>' +
                 srcHtml +
+                ownerHtml +
                 folderHtml +
                 cfgHtml +
                 caveatsHtml +
@@ -7211,6 +7225,42 @@ EOF</code></pre>
                     });
                     showPipelineDetail(jiraId);
                 } catch (e) { showToast('Could not set the folder: ' + e.message, 'error'); }
+            }
+        });
+    }
+
+    // Who besides the owner may change this ticket and run things on it (#225).
+    function sharePipeline(jiraId, current) {
+        _showStyledPrompt({
+            title: 'Share ' + jiraId,
+            message: 'People who may edit this ticket\'s documents and run things on it, besides its owner. Leave it empty to stop sharing.',
+            defaultValue: current,
+            placeholder: 'ada@example.com, grace@example.com',
+            note: 'The names they sign in with, separated by commas',
+            confirmLabel: 'Save',
+            onSubmit: async function(value) {
+                try {
+                    await api('/api/pipelines/' + encodeURIComponent(jiraId) + '/share', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ shared_with: value.split(/[\s,;]+/).filter(Boolean) })
+                    });
+                    showPipelineDetail(jiraId);
+                } catch (e) { showToast('Could not share the ticket: ' + e.message, 'error'); }
+            }
+        });
+    }
+
+    // Become the ticket's owner on purpose: the owner is away, or it was started under another name.
+    function takeOverPipeline(jiraId, owner) {
+        _showStyledConfirm({
+            title: 'Take over ' + jiraId + '?',
+            message: 'It is ' + owner + '\'s work now. You become its owner and can edit it and run things on it. ' + owner + ' keeps access, and the change is recorded.',
+            confirmLabel: 'Take over',
+            onConfirm: async function() {
+                try {
+                    await api('/api/pipelines/' + encodeURIComponent(jiraId) + '/take-over', { method: 'POST' });
+                    showPipelineDetail(jiraId);
+                } catch (e) { showToast('Could not take the ticket over: ' + e.message, 'error'); }
             }
         });
     }

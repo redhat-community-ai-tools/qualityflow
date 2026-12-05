@@ -136,9 +136,31 @@ it, so people see the cluster's login page; only those who can `get services` in
 can sign in. The proxy passes the user on with a password only it and the dashboard know
 (`QF_PROXY_SECRET`, generated into the Secret), so a request that goes round the proxy can't
 claim a user, and its cookie is SameSite=lax; the dashboard also refuses a change signed in
-this way unless it comes from its own pages. CI and peer dashboards use the second Route,
+this way unless it comes from its own pages. Changes are recorded under the person's whole
+cluster username (`ada@example.com` when the cluster's login gives emails, else `ada`). CI and
+peer dashboards use the second Route,
 `<release>-api`, with the team key: it skips the login, so reads there are open (as they are
 everywhere without the cluster login) and changes still need a key.
+
+### Whose ticket it is
+
+Once people sign in under their own name, a ticket's work belongs to one person: whoever
+started it, or else whoever first ran a phase of it. Only the owner can edit its documents,
+run or reset phases, push or close its PR, or delete it. Anyone else gets a message naming the
+owner. The ticket's page shows the owner and a **Share** link, where the owner lists the
+people who may also change it. Reviewing stays open to everyone signed in: adding a note,
+approving, rejecting.
+
+The rule guards against accidents, so there is a deliberate way round it: **Take over** on the
+ticket's page makes you its owner, for when the owner is away or the ticket was started under
+another name. The previous owner keeps access and the audit log records it.
+
+- A ticket no named person has run yet (for example, one made with the team key) is open
+  until someone runs a phase of it under their own name.
+- The team key passes this check, so CI uploads and peer dashboards keep working. It names no
+  one, so a dashboard where everybody uses the team key has no owners.
+- `QF_ADMINS` (comma-separated usernames or emails) lists people who may change any ticket.
+  When it is set, only they can take a ticket over. `QF_OWNER_ONLY=0` switches the rule off.
 
 ## SSO / OIDC login
 
@@ -175,9 +197,19 @@ PreToolUse hook from `/app/.claude/settings.json`; Codex runs get an instruction
 
 On a shared server (API key or SSO on) each run uses only the clicking member's own
 Jira/GitHub/Cursor/Codex/Vertex credentials: the pod's own tokens are stripped from the
-run's environment. Known limit: every run shares the dashboard's UID, so a run's agent
-can still read the dashboard process's environment through `/proc`; the fix is a
-separate UID or one Kubernetes Job per run.
+run's environment. The dashboard's own secrets (the team key, the session and login
+secrets, the Slack webhook, the coverage tokens) stay inside its process: at startup it
+drops them from its environment, so nothing it starts inherits them, and on Linux it hides
+its process from `/proc` reads by other processes. Known limit: every run shares the
+dashboard's UID, so two runs going at once can still read each other's credentials through
+`/proc`, and a run can read files the dashboard can. One of those files is the pod's
+service-account token: with the chart's Role it can start Jobs in the namespace, and a Job
+can mount the namespace's Secrets. The fix is to run each run outside the dashboard's
+container (a separate UID, or one Kubernetes Job per run). Until then,
+`QF_MAX_CONCURRENT_RUNS=1` removes the first part, and an install that does not use
+on-cluster coverage collection can drop the token from the dashboard container
+(`automountServiceAccountToken: false`, with the token mounted only into the login sidecar
+when the cluster login is on).
 
 The image ships the GitHub CLI (`gh`, pinned by version and digest): the past-signers
 lookup and the PR skills use it, with the clicking member's own token.
@@ -496,6 +528,8 @@ container-readiness change; CLI flags (`--host`/`--port`) still override the env
 | `QF_AUTH_GITHUB_ORG` | A person's own GitHub token signs them in when they are a member of this organization | unset | No |
 | `QF_AUTH_ALLOWED_DOMAINS` | Comma-separated email domains the Jira and personal-key ways accept | unset (any) | No |
 | `QF_PROXY_SECRET` | Cluster login: the password the oauth-proxy passes with the signed-in user (chart generates it) | unset | No |
+| `QF_OWNER_ONLY` | A ticket's documents and runs can be changed only by its owner and the people the owner shared it with ("Whose ticket it is" above). `0` switches it off | `1` | No |
+| `QF_ADMINS` | Comma-separated usernames or emails of people who may change any ticket. When set, only they can take a ticket over | unset (anyone signed in can take over) | No |
 | `QF_DEV` | Unauthenticated-writes mode — the only thing this toggles is letting `ui.py` start with no sign-in way set | unset | No |
 | `QF_HOST` | Bind address (env; `--host` overrides) | `0.0.0.0` | No |
 | `PORT` | Listen port (env; `--port` overrides) | `8420` | No |
