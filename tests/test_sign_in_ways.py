@@ -156,6 +156,21 @@ def test_cluster_login_counts_only_with_the_proxy_secret(monkeypatch):
     assert whoami({"X-Forwarded-User": "ada", "X-Forwarded-Email": "ada@example.com"}).status_code == 403
 
 
+def test_cluster_login_records_the_whole_username(monkeypatch):
+    """The proxy's Basic user is the part before "@"; the rest comes in
+    X-Forwarded-Email, believed only when it names that same user."""
+    monkeypatch.setattr(ui, "_PROXY_SECRET", "proxy-secret")
+
+    def actor(email):
+        return whoami({**_basic("ada", "proxy-secret"), "X-Forwarded-Email": email}).json()["actor"]
+
+    assert actor("Ada@Example.com") == "ada@example.com"
+    assert actor("grace@example.com") == "ada"     # someone else's: ignored
+    assert actor("ada@cluster.local") == "ada"     # the proxy's filler for a user with no "@"
+    assert actor("ada@example.com@evil.example") == "ada"
+    assert actor("") == "ada"
+
+
 def test_status_names_the_cluster_login_user(monkeypatch):
     monkeypatch.setattr(ui, "_PROXY_SECRET", "proxy-secret")
     assert client.get("/api/status", headers=_basic("ada", "proxy-secret")).json()["user"] == {"name": "ada", "email": ""}
