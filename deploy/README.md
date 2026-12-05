@@ -180,8 +180,14 @@ secrets, the Slack webhook, the coverage tokens) stay inside its process: at sta
 drops them from its environment, so nothing it starts inherits them, and on Linux it hides
 its process from `/proc` reads by other processes. Known limit: every run shares the
 dashboard's UID, so two runs going at once can still read each other's credentials through
-`/proc`, and a run can read files the dashboard can; the fix is a separate UID or one
-Kubernetes Job per run. Until then, `QF_MAX_CONCURRENT_RUNS=1` removes the first part.
+`/proc`, and a run can read files the dashboard can. One of those files is the pod's
+service-account token: with the chart's Role it can start Jobs in the namespace, and a Job
+can mount the namespace's Secrets. The fix is to run each run outside the dashboard's
+container (a separate UID, or one Kubernetes Job per run). Until then,
+`QF_MAX_CONCURRENT_RUNS=1` removes the first part, and an install that does not use
+on-cluster coverage collection can drop the token from the dashboard container
+(`automountServiceAccountToken: false`, with the token mounted only into the login sidecar
+when the cluster login is on).
 
 The image also ships the Cursor CLI (`agent`, pinned by version — see the
 Containerfile comment on why the upstream `cursor.com/install` script can't be
