@@ -71,7 +71,9 @@ IDENTITY = {"JIRA_USERNAME": "owner@example.com", "JIRA_API_TOKEN": "owner-jira"
             "ANTHROPIC_API_KEY": "owner-anthropic", "CODEX_API_KEY": "owner-codex",
             "OPENAI_API_KEY": "owner-openai", "GOOGLE_APPLICATION_CREDENTIALS": "/etc/owner.json"}
 SERVER = {"SESSION_SECRET": "s", "OIDC_CLIENT_SECRET": "o", "SLACK_WEBHOOK_URL": "https://hooks.example.com/x",
-          "CODECOV_TOKEN": "c", "CODECOV_INTERNAL_TOKEN": "c2"}
+          "CODECOV_TOKEN": "c", "CODECOV_INTERNAL_TOKEN": "c2",
+          # The cluster login's password: with it a run could make changes in anyone's name.
+          "QF_PROXY_SECRET": "p", "OAUTH_PROXY_COOKIE_SECRET": "k"}
 MEMBER_GH = ("GITHUB_PERSONAL_ACCESS_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
 
 

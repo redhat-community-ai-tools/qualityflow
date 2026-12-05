@@ -72,7 +72,10 @@ _SECRET_RE = re.compile(
 # Server secrets are the dashboard's, never the pipeline's (nothing under
 # skills/, agents/ or commands/ reads them — pr-analyzer gets Codecov data from
 # the PR's check run via `gh`, not a Codecov token).
+# QF_PROXY_SECRET is the password that vouches for whoever the cluster login
+# signed in: a run holding it could make changes in anyone's name.
 _SERVER_SECRET_VARS = ("QUALITYFLOW_API_KEY", "SESSION_SECRET", "OIDC_CLIENT_SECRET",
+                       "QF_PROXY_SECRET", "OAUTH_PROXY_COOKIE_SECRET",
                        "SLACK_WEBHOOK_URL", "CODECOV_TOKEN", "CODECOV_INTERNAL_TOKEN",
                        "CODECOV_API_TOKEN", "SONAR_TOKEN", "SONARCLOUD_TOKEN")
 # Identity: stripped only when ui.py says the server is multi-user (isolate=True,
@@ -176,11 +179,12 @@ def _env_for(creds, isolate=False):
     world-readable via /proc in a shared pod)."""
     env = os.environ.copy()
     if creds is not None:
-        # ponytail: this strips the CHILD's env only. The run's agent shares the
-        # dashboard's UID and runs with --dangerously-skip-permissions, so it
-        # can still read /proc/<ui.py pid>/environ (and every other run's).
-        # Ceiling accepted for now; upgrade path is a separate UID per run, or
-        # one Kubernetes Job per run.
+        # ponytail: this strips the CHILD's env only. The dashboard keeps its own
+        # secrets out of reach separately (ui._seal_server_secrets), but the
+        # run's agent shares the dashboard's UID and has a shell, so it can
+        # still read another run's /proc/<pid>/environ. Ceiling accepted for
+        # now; upgrade path is a separate UID per run, or one Kubernetes Job
+        # per run.
         for var in _SERVER_SECRET_VARS + (_IDENTITY_VARS if isolate else ()):
             env.pop(var, None)
     for key, var in (("jira_username", "JIRA_USERNAME"), ("jira_token", "JIRA_API_TOKEN"),
