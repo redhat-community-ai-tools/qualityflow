@@ -283,3 +283,30 @@ def test_with_config_in_a_repo_an_edit_opens_a_pr_and_changes_nothing_here(qf, m
     r = client.put("/api/projects/example/config", headers=HDR,
                    json={"file": "project.yaml", "key": "description", "value": "No token"})
     assert r.status_code == 400 and "GitHub token" in r.json()["detail"]
+
+
+def test_the_settings_page_is_told_where_a_change_goes_and_whether_coverage_is_set_up(qf, monkeypatch):
+    """The page words its own controls from these two: a switch says it opens a
+    PR where the config is baked into the image (it used to say "saved
+    automatically" there too), and coverage set-up, which opens a PR in every
+    coverage repo, is offered only to a project that lists some (it was always
+    offered, beside the add-a-repository controls, and only ever failed)."""
+    monkeypatch.setattr(ui, "_GITHUB_TOKEN", "")
+    (qf["proj"] / "coverage.yaml").write_text("repos: []\n")
+    body = client.get("/api/projects/example").json()
+    assert (body["config_edits_via"], body["coverage_repos"]) == (None, 0)
+    r = client.post("/api/projects/example/bulk-onboard", headers=HDR, json={"github_token": "ghp_x"})
+    assert r.status_code == 400, r.text
+    assert "not set up for this project" in r.json()["detail"] and "does not add repositories" in r.json()["detail"]
+
+    monkeypatch.setenv("QF_CONFIG_PR_REPO", "my-org/qualityflow")
+    monkeypatch.setenv("QF_CONFIG_PR_BRANCH", "team")
+    (qf["proj"] / "coverage.yaml").write_text(yaml.safe_dump({"repos": [{"org": "a", "repo": "b"}, {"org": "a", "repo": "c"}]}))
+    body = client.get("/api/projects/example").json()
+    assert body["config_edits_via"] == {"repo": "my-org/qualityflow", "branch": "team"}
+    assert body["coverage_repos"] == 2
+
+    html = (ROOT / "ui" / "index.html").read_text()
+    assert "Onboard All Repos" not in html
+    assert "(data.coverage_repos" in html and "data.config_edits_via" in html
+    assert "function bulkOnboardProject(projectId, repoCount) {\n        _showStyledConfirm(" in html  # asks first

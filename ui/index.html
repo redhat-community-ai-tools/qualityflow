@@ -8666,7 +8666,11 @@ EOF</code></pre>
             '<div class="bg-qf-surface border border-qf-border rounded-xl overflow-hidden">' +
             '<div class="px-5 py-3 border-b border-qf-border flex items-center justify-between">' +
             '<h3 class="text-sm font-semibold text-qf-text">Feature Toggles</h3>' +
-            '<span class="text-[10px] text-qf-muted">Changes saved to project.yaml automatically</span></div>' +
+            // Where the config is baked into the image, a switch opens a PR: say so
+            // here, where the person flips it, not only further down the page.
+            '<span class="text-[10px] text-qf-muted">' + (data.config_edits_via
+                ? 'A change opens a PR on ' + escapeHtml(data.config_edits_via.repo) + ' (' + escapeHtml(data.config_edits_via.branch) + '); it applies once that PR merges and the dashboard is redeployed'
+                : 'Changes saved to project.yaml automatically') + '</span></div>' +
             '<div class="divide-y divide-qf-border/50">' + togglesHtml + '</div></div>' +
 
             // Versioning
@@ -8685,10 +8689,17 @@ EOF</code></pre>
             '<label class="px-3 py-1.5 bg-qf-card border border-qf-border text-xs text-qf-muted hover:text-qf-accent hover:border-qf-accent/50 rounded-lg cursor-pointer transition-colors">' +
             '<input type="file" accept=".yaml,.yml,.json" onchange="importReposToProject(\'' + escapeHtml(data.id) + '\', event)" class="hidden">' +
             'From File</label>' +
-            '<button onclick="bulkOnboardProject(\'' + escapeHtml(data.id) + '\')" id="bulkOnboardBtn" ' +
-            'class="px-3 py-1.5 bg-qf-accent/20 text-qf-accent text-xs font-medium rounded-lg hover:bg-qf-accent/30 transition-colors">' +
-            'Onboard All Repos</button></div></div>' +
-            '<div class="p-5">' + reposHtml +
+            // Coverage set-up opens a PR in every repo coverage.yaml lists: it is
+            // named for what it does, asks first, and is not offered at all to a
+            // project with no coverage repos (it only ever failed there).
+            (data.coverage_repos
+                ? '<button onclick="bulkOnboardProject(\'' + escapeHtml(data.id) + '\', ' + data.coverage_repos + ')" id="bulkOnboardBtn" ' +
+                  'title="Opens a PR in each of the project\'s ' + data.coverage_repos + ' coverage repos that adds the coverage workflow. It does not add repositories to the project." ' +
+                  'class="px-3 py-1.5 bg-qf-accent/20 text-qf-accent text-xs font-medium rounded-lg hover:bg-qf-accent/30 transition-colors">' +
+                  'Set up coverage</button>'
+                : '') + '</div></div>' +
+            '<div class="p-5">' +
+            '<div id="bulkOnboardProgress" class="hidden mb-4"></div>' + reposHtml +
             '<form onsubmit="addProjectRepo(event)" class="flex flex-wrap items-center gap-2 pt-3 border-t border-qf-border">' +
             '<input type="text" id="addRepoInput" required placeholder="org/repo or https://github.com/org/repo" aria-label="Repository" ' +
             'class="flex-1 bg-qf-card border border-qf-border text-qf-text text-sm rounded-md px-3 py-1.5 focus:outline-none focus:border-qf-accent placeholder:text-qf-muted/60">' +
@@ -8697,7 +8708,6 @@ EOF</code></pre>
             '<option value="additional" selected>Context repo</option><option value="tier2">Second tests repo</option></select>' +
             '<button type="submit" class="px-3 py-1.5 bg-qf-accent/20 text-qf-accent text-xs font-medium rounded-lg hover:bg-qf-accent/30 transition-colors">Save</button>' +
             '</form>' +
-            '<div id="bulkOnboardProgress" class="hidden mt-4"></div>' +
             '</div></div>' +
 
             // Components
@@ -9017,7 +9027,17 @@ EOF</code></pre>
         reader.readAsText(file);
     }
 
-    async function bulkOnboardProject(projectId) {
+    // Coverage set-up opens PRs in other repos, so it asks before it starts.
+    function bulkOnboardProject(projectId, repoCount) {
+        _showStyledConfirm({
+            title: 'Set up coverage in ' + repoCount + ' repo' + (repoCount === 1 ? '' : 's') + '?',
+            message: 'This opens a PR, with your GitHub token, in each of the project\'s coverage repos that is not set up yet. Each PR adds the coverage workflow. It does not add repositories to the project.',
+            confirmLabel: 'Open the PRs',
+            onConfirm: function() { _bulkOnboardRun(projectId); }
+        });
+    }
+
+    async function _bulkOnboardRun(projectId) {
         var btn = document.getElementById('bulkOnboardBtn');
         var progressEl = document.getElementById('bulkOnboardProgress');
         btn.disabled = true;
@@ -9036,7 +9056,7 @@ EOF</code></pre>
                 body: JSON.stringify({ github_token: ghToken }),
             });
             var data = await res.json();
-            if (!res.ok) throw new Error(data.detail || 'Bulk onboard failed');
+            if (!res.ok) throw new Error(data.detail || 'Coverage set-up failed');
             var html = '<div class="space-y-2 mt-3">' +
                 '<div class="text-xs font-medium text-qf-text">' + data.created + ' PRs created, ' +
                 data.skipped + ' skipped, ' + data.errors + ' errors</div>';
@@ -9058,13 +9078,13 @@ EOF</code></pre>
             });
             html += '</div>';
             setHtml(progressEl, html);
-            showToast('Bulk onboarding complete: ' + data.created + ' PRs created', 'success');
+            showToast('Coverage set-up complete: ' + data.created + ' PRs created', 'success');
         } catch (err) {
-            setHtml(progressEl, '<div class="text-xs text-qf-red">' + escapeHtml(err.message) + '</div>');
-            showToast('Bulk onboard failed: ' + err.message, 'error');
+            setHtml(progressEl, '<div class="text-xs text-qf-red">Coverage set-up: ' + escapeHtml(err.message) + '</div>');
+            showToast('Coverage set-up failed: ' + err.message, 'error');
         }
         btn.disabled = false;
-        btn.textContent = 'Onboard All Repos';
+        btn.textContent = 'Set up coverage';
     }
 
     // -----------------------------------------------------------------------

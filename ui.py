@@ -5525,11 +5525,18 @@ def get_project(project_id: str):
                     "modified": _file_modified(f),
                 })
 
+    coverage = _read_yaml(proj_dir / "coverage.yaml") if (proj_dir / "coverage.yaml").exists() else {}
+    pr_target = _config_pr_target()
     return {
         "id": project_id,
         "display_name": proj_cfg.get("display_name", project_id.upper()),
         "description": proj_cfg.get("description", ""),
         "jira_prefixes": prefixes,
+        # For the settings page's own wording: how many repos coverage set-up
+        # would open a PR in (none: the button is not offered), and where a
+        # change made on the page goes when it is not written here.
+        "coverage_repos": len((coverage or {}).get("repos") or []),
+        "config_edits_via": dict(zip(("repo", "branch"), pr_target[:2])) if pr_target else None,
         "feature_toggles": merged_toggles,
         "versioning": proj_cfg.get("versioning", {}),
         "scope_boundaries": proj_cfg.get("scope_boundaries", {}),
@@ -6422,7 +6429,8 @@ async def bulk_onboard(project_id: str, request: Request, x_api_key: str = Heade
     cov_cfg = _read_yaml(cov_path) if cov_path.exists() else {}
     all_repos = cov_cfg.get("repos", [])
     if not all_repos:
-        raise HTTPException(400, "No repos in coverage.yaml. Import repos first.")
+        raise HTTPException(400, "Code coverage is not set up for this project (its coverage.yaml lists no repos), "
+                                 "so there is nothing to onboard. This does not add repositories to the project.")
 
     # Optional filter
     filter_repos = body.get("repos", None)
