@@ -2521,6 +2521,7 @@ def _render_pipelines() -> tuple[str, str]:
             "auto_approved": auto_approved,
             "caveats": _detect_caveats(state),
             "team": _ticket_team(jira_id, shared),
+            "members": _ticket_members(shared),
         })
     # ETag: hash the response to enable 304 Not Modified for auto-refresh.
     # Compact separators because this string is now what goes on the wire —
@@ -3805,15 +3806,28 @@ def _ran_by(state: dict, member: str) -> bool:
                for a in qf_metrics.phase_attempts(p))
 
 
+def _ticket_members(state: dict) -> list[str]:
+    """Everyone who ran at least one phase attempt of this ticket, as the member
+    picker names them (lowercased actors): `_ran_by` for every member at once.
+    The ticket lists filter and count on it, so a picked member shows the same
+    tickets there as in the metrics."""
+    import qf_metrics
+    return sorted({str(a.get("actor") or "").lower()
+                   for p in ((state or {}).get("phases") or {}).values() if isinstance(p, dict)
+                   for a in qf_metrics.phase_attempts(p)} - set(_NO_ONE))
+
+
 @app.get("/api/members")
 def get_members(project: str = ""):
-    """Distinct run actors for the metrics member picker: [{email, name, runs}].
+    """Distinct run actors for the member picker: [{email, name, runs, tickets}].
     `email` is the recorded actor (an Atlassian account id when the member hides
-    their email). Unattributed historic attempts and the api-key/anonymous
-    fallbacks are not members."""
+    their email). `tickets` is how many tickets they ran a phase of, which is
+    what the picker shows; `runs` counts every attempt. Unattributed historic
+    attempts and the api-key/anonymous fallbacks are not members."""
     import qf_metrics
     members: dict[str, dict] = {}
     for _jid, state in _project_states(project):
+        on_ticket = set()
         for phase in (state.get("phases") or {}).values():
             if not isinstance(phase, dict):
                 continue
@@ -3821,8 +3835,10 @@ def get_members(project: str = ""):
                 actor = str(a.get("actor") or "").lower()
                 if actor in _NO_ONE:  # pseudo-actors: nobody verified
                     continue
-                m = members.setdefault(actor, {"email": actor, "name": "", "runs": 0})
+                m = members.setdefault(actor, {"email": actor, "name": "", "runs": 0, "tickets": 0})
                 m["runs"] += 1
+                m["tickets"] += actor not in on_ticket
+                on_ticket.add(actor)
                 m["name"] = m["name"] or a.get("actor_name") or ""
     return {"project": project or "_all",
             "members": sorted(members.values(), key=lambda m: (-m["runs"], m["email"]))}
@@ -8280,17 +8296,20 @@ def push_pr_folders(jira_id: str):
         return {"repo": None, "folders": []}
     cached = _stp_folder_cache.get(repo)
     if cached and time.time() - cached[1] < 600:
-        return {"repo": repo, "folders": cached[0]}
-    url = f"https://api.github.com/repos/{repo}/contents/stps?ref={target.get('default_branch', 'main')}"
-    # The repo is public; a pod token not SSO-authorized for its org gets a 403.
-    items = _github_api_get(url)
-    if not isinstance(items, list):
-        items = _github_api_get(url, anonymous=True)
-    if not isinstance(items, list):
-        raise HTTPException(502, f"Could not list stps/ in {repo}")
-    folders = sorted(i["name"] for i in items
-                     if i.get("type") == "dir" and i.get("name") != "stp-template")
-    _stp_folder_cache[repo] = (folders, time.time())
+        folders = cached[0]
+    else:
+        url = f"https://api.github.com/repos/{repo}/contents/stps?ref={target.get('default_branch', 'main')}"
+        # The repo is public; a pod token not SSO-authorized for its org gets a 403.
+        items = _github_api_get(url)
+        if not isinstance(items, list):
+            items = _github_api_get(url, anonymous=True)
+        if not isinstance(items, list):
+            raise HTTPException(502, f"Could not list stps/ in {repo}")
+        folders = sorted(i["name"] for i in items
+                         if i.get("type") == "dir" and i.get("name") != "stp-template")
+        _stp_folder_cache[repo] = (folders, time.time())
+    # The ticket's own folder and file name come with every answer: only the
+    # folder list is cached (it is the repo's, the rest is this ticket's).
     stp = _artifact_path(jira_id, "stp")
     name = _stp_naming(jira_id, stp.read_text(errors="replace") if stp.exists() else "")[0]
     return {"repo": repo, "folders": folders, "folder": _ticket_stp_folder(jira_id), "name": name}
@@ -8495,7 +8514,21 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
     docs_target = _get_target_repo(project_id, "design_docs")
     tests_target: dict = {}
     docs_title = ""
-    if docs_target.get("full_name"):
+    # The team's own STP (pulled in from the design-docs repo, not generated) is
+    # already there: pushing it would open a second PR with a copy of the team's
+    # file. Only the tests go anywhere, to the tests repo.
+    own_stp = _artifact_path(jira_id, "stp_source")
+    if docs_target.get("full_name") and own_stp.exists():
+        src = _read_yaml(own_stp) or {}
+        where = "/".join(str(x) for x in (src.get("repo"), src.get("path")) if x) or docs_target["full_name"]
+        tests = file_groups["primary"] + file_groups["tier2"]
+        if not tests:
+            raise HTTPException(409, f"This STP is the team's own ({where}), so there is nothing to push: "
+                                     "it is already in the team's repo. "
+                                     + (tests_skipped[0].upper() + tests_skipped[1:] + "." if tests_skipped else
+                                        "Generated tests go to the tests repo once they pass their check."))
+        file_groups = {"primary": tests, "docs": [], "tier2": []}
+    elif docs_target.get("full_name"):
         folder = str(body.get("stp_folder") or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", folder):
             raise HTTPException(400, f"Pick the stps/ folder in {docs_target['full_name']} for this STP.")
@@ -8508,7 +8541,8 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
         name, docs_title = _stp_naming(jira_id, stp["content"])
         name = str(body.get("stp_filename") or "").strip() or name
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.md", name):
-            raise HTTPException(400, "stp_filename: one file name ending in .md (letters, digits, . _ -)")
+            raise HTTPException(400, f"stp_filename {name[:80]!r}: one file name ending in .md "
+                                     "(letters, digits, . _ -), with no folder and no spaces")
         kept = next((p for p in existing.get("files") or [] if p.startswith("stps/")), None) if updating else None
         file_groups = {
             "primary": [],

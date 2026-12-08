@@ -539,18 +539,21 @@
             <select id="projectFilter" class="bg-qf-card border border-qf-border text-qf-text text-sm rounded-md px-3 py-1.5 focus:outline-none focus:border-qf-accent">
                 <option value="all">All Projects</option>
             </select>
-            <select id="memberFilter" onchange="renderActiveSection()" title="Metrics scope: the whole team, you, or one member" aria-label="Metrics member filter" class="bg-qf-card border border-qf-border text-qf-text text-sm rounded-md px-3 py-1.5 focus:outline-none focus:border-qf-accent">
-                <option value="">Team</option>
+            <select id="memberFilter" onchange="setMemberFilter()" title="Show one person's tickets and metrics: the tickets they ran a step of. The number is their tickets" aria-label="Member filter" class="bg-qf-card border border-qf-border text-qf-text text-sm rounded-md px-3 py-1.5 focus:outline-none focus:border-qf-accent">
+                <option value="">Everyone</option>
             </select>
-            <select id="teamFilter" onchange="setTeamFilter(this.value)" title="Show one team's tickets: a ticket's team is its STP folder, else its STP's Owning SIG" aria-label="Team filter" class="hidden bg-qf-card border border-qf-border text-qf-text text-sm rounded-md px-3 py-1.5 focus:outline-none focus:border-qf-accent">
+            <select id="teamFilter" onchange="setTeamFilter(this.value)" title="Show one team's tickets: a ticket's team is its STP folder, else its STP's Owning SIG. The number is its tickets" aria-label="Team filter" class="hidden bg-qf-card border border-qf-border text-qf-text text-sm rounded-md px-3 py-1.5 focus:outline-none focus:border-qf-accent">
                 <option value="">All teams</option>
             </select>
-            <button onclick="openProjectSettings()" id="projectSettingsBtn" class="text-qf-muted hover:text-qf-accent transition-colors hidden" title="Project Settings" aria-label="Project Settings">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+            <!-- Two different things, so two different icons and both named: the
+                 project's config (sliders) and your own keys (gear). -->
+            <button onclick="openProjectSettings()" id="projectSettingsBtn" class="flex items-center gap-1 text-qf-muted hover:text-qf-accent transition-colors px-2 py-1 rounded-md hover:bg-qf-accent/5 hidden" title="Project Settings: this project's switches, repositories and config" aria-label="Project Settings">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+                <span class="text-xs whitespace-nowrap">Project</span>
             </button>
-            <button onclick="openUserSettings()" class="flex items-center gap-1 text-qf-muted hover:text-qf-accent transition-colors px-2 py-1 rounded-md hover:bg-qf-accent/5" title="Settings" aria-label="Settings">
+            <button onclick="openUserSettings()" class="flex items-center gap-1 text-qf-muted hover:text-qf-accent transition-colors px-2 py-1 rounded-md hover:bg-qf-accent/5" title="My settings: your own keys and tokens, kept in this browser" aria-label="My settings">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                <span class="text-xs">Settings</span>
+                <span class="text-xs whitespace-nowrap">My settings</span>
             </button>
             <div class="w-px h-5 bg-qf-border"></div>
             <div class="relative">
@@ -1512,11 +1515,12 @@ EOF</code></pre>
 
             // Sidebar: only re-render if data changed
             var sidebarFp = JSON.stringify(pipelines.map(function(p) {
-                return { id: p.jira_id, phases: p.phases, pr: p.pr || null, project: p.project_id, team: p.team };
+                return { id: p.jira_id, phases: p.phases, pr: p.pr || null, project: p.project_id, team: p.team, members: p.members };
             })) + JSON.stringify(Object.keys(jiraCache).sort().map(function(k) { return jiraCache[k]; }));
             if (sidebarFp !== _sidebarFingerprint) {
                 _sidebarFingerprint = sidebarFp;
-                loadTeamFilter();
+                loadTeamFilter();        // restores the kept team first
+                _renderMemberOptions();  // each name's number, inside that team
                 renderPipelineList();
             }
 
@@ -1626,7 +1630,7 @@ EOF</code></pre>
                 });
                 // Re-render sidebar only if Jira data actually changed
                 var newSidebarFp = JSON.stringify(pipelines.map(function(p) {
-                    return { id: p.jira_id, phases: p.phases, pr: p.pr || null, project: p.project_id, team: p.team };
+                    return { id: p.jira_id, phases: p.phases, pr: p.pr || null, project: p.project_id, team: p.team, members: p.members };
                 })) + JSON.stringify(Object.keys(jiraCache).sort().map(function(k) { return jiraCache[k]; }));
                 if (newSidebarFp !== _sidebarFingerprint) {
                     _sidebarFingerprint = newSidebarFp;
@@ -2013,7 +2017,7 @@ EOF</code></pre>
 
     function renderPipelineList() {
         var filter = document.getElementById('projectFilter').value;
-        var filtered = (filter === 'all' ? pipelines : pipelines.filter(function(p) { return p.project_id === filter; })).filter(_inTeam);
+        var filtered = (filter === 'all' ? pipelines : pipelines.filter(function(p) { return p.project_id === filter; })).filter(_inScope);
 
         // Render filter chips from full filtered set (before component/assignee/search filter)
         renderPipelineFilters(filtered);
@@ -2613,7 +2617,7 @@ EOF</code></pre>
     function updateWelcomeStats() {
         var selectedProject = _getSelectedProject();
         var isAllProjects = selectedProject === 'all';
-        var filteredPipelines = (isAllProjects ? pipelines : pipelines.filter(function(p) { return p.project_id === selectedProject; })).filter(_inTeam);
+        var filteredPipelines = (isAllProjects ? pipelines : pipelines.filter(function(p) { return p.project_id === selectedProject; })).filter(_inScope);
 
         // Toggle project overview vs project-specific content
         var overviewEl = document.getElementById('projectOverview');
@@ -4968,10 +4972,15 @@ EOF</code></pre>
                 '</button>';
         }
 
-        // PR button — show if there are any completed artifacts
-        var hasArtifacts = artifacts.length > 0;
+        // PR button — show if there are any completed artifacts. The team's own
+        // STP (pulled in from its repo, not generated) is already there, so that
+        // ticket has something to push only once it has generated tests, and the
+        // push then skips the STP's folder and file-name questions.
+        var teamStp = !!detail.stp_source;
+        var hasArtifacts = artifacts.length > 0 && (!teamStp || (phases.codegen || {}).status === 'completed');
         var pushBtnHtml =
-                '<button id="pushPrBtn" onclick="pushToPR(\'' + escapeHtml(jiraId) + '\')" ' +
+                '<button id="pushPrBtn" onclick="pushToPR(\'' + escapeHtml(jiraId) + '\'' + (teamStp ? ', {}' : '') + ')" ' +
+                (teamStp ? 'title="Opens a PR with the generated tests in the tests repo. The STP is the team\'s own and stays where it is." ' : '') +
                 'class="bg-qf-purple/20 hover:bg-qf-purple/30 border border-qf-purple/50 text-qf-purple text-sm px-4 py-1.5 rounded-md transition-colors flex items-center gap-2">' +
                 '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>' +
                 '<span>Push to PR</span></button>';
@@ -6975,28 +6984,58 @@ EOF</code></pre>
         loadMemberFilter();
     }
 
-    // "Team | Me | <member>" for the metrics views. Blank = team view.
+    // "Everyone | Me | <member>": scopes the ticket lists and the metrics. Blank =
+    // everyone. A ticket is a member's when they ran a step of it.
+    var _members = [];
     async function loadMemberFilter() {
+        try {
+            _members = (await api('/api/members?project=' + encodeURIComponent(_getSelectedProject()))).members || [];
+        } catch (e) { _members = []; /* picker degrades to Everyone/Me */ }
+        _renderMemberOptions();
+    }
+
+    // The number beside a name is that person's tickets inside the picked team,
+    // so it is what the lists show once the name is picked.
+    function _memberTickets(email) {
+        var project = _getSelectedProject(), who = String(email).toLowerCase();
+        return (pipelines || []).filter(function(p) {
+            return (project === 'all' || p.project_id === project) && _inTeam(p) && (p.members || []).indexOf(who) !== -1;
+        }).length;
+    }
+
+    function _renderMemberOptions() {
         var sel = document.getElementById('memberFilter');
         if (!sel) return;
         var current = sel.value;
         var currentLabel = current && sel.selectedIndex >= 0 ? _memberLabel() : '';
         var me = _lsGet('qf_verified_actor') || '';
-        var opts = '<option value="">Team</option>' + (me ? '<option value="' + escapeHtml(me) + '">Me</option>' : '');
-        try {
-            var res = await api('/api/members?project=' + encodeURIComponent(_getSelectedProject()));
-            (res.members || []).forEach(function(m) {
-                if (m.email === me) return;
-                opts += '<option value="' + escapeHtml(m.email) + '">' + escapeHtml(m.name || m.email) + ' (' + m.runs + ')</option>';
-            });
-        } catch (e) { /* picker degrades to Team/Me */ }
-        // A member with no runs in this project stays selected (and shows 0s),
-        // rather than the view silently falling back to the team.
+        var opts = '<option value="">Everyone</option>' +
+            (me ? '<option value="' + escapeHtml(me) + '">Me (' + _memberTickets(me) + ')</option>' : '');
+        _members.forEach(function(m) {
+            if (m.email === me) return;
+            opts += '<option value="' + escapeHtml(m.email) + '">' + escapeHtml(m.name || m.email) + ' (' + _memberTickets(m.email) + ')</option>';
+        });
+        // A member with no tickets in this project stays selected (and shows 0s),
+        // rather than the view silently falling back to everyone.
         if (current && opts.indexOf('<option value="' + escapeHtml(current) + '"') < 0) {
             opts += '<option value="' + escapeHtml(current) + '">' + escapeHtml(currentLabel || current) + ' (0)</option>';
         }
         setHtml(sel, opts);
         sel.value = current;
+    }
+
+    function _memberFilter() {
+        var sel = document.getElementById('memberFilter');
+        return ((sel && sel.value) || '').toLowerCase();
+    }
+    function _inMember(p) { var m = _memberFilter(); return !m || ((p && p.members) || []).indexOf(m) !== -1; }
+
+    function setMemberFilter() {
+        loadTeamFilter();        // its numbers follow the picked member
+        renderPipelineList();
+        updateWelcomeStats();
+        _updateNavBadges();
+        renderActiveSection();
     }
 
     // Who ran a phase, for the phase rows. Phases that ran before attribution
@@ -7034,7 +7073,10 @@ EOF</code></pre>
     }
     function _ticketTeam(p) { return (p && p.team) || 'unassigned'; }
     function _inTeam(p) { var t = _teamFilter(); return !t || _ticketTeam(p) === t; }
-    function _teamPipelines() { return (pipelines || []).filter(_inTeam); }
+    // Both pickers apply to every ticket list: the picked team's tickets that the
+    // picked member ran a step of.
+    function _inScope(p) { return _inTeam(p) && _inMember(p); }
+    function _scopedPipelines() { return (pipelines || []).filter(_inScope); }
     function _teamLabel(t) { return t === 'unassigned' ? 'Unassigned' : t; }
 
     function loadTeamFilter() {
@@ -7043,8 +7085,10 @@ EOF</code></pre>
         var current = sel.value || _lsGet(_TEAM_KEY) || '';
         var project = _getSelectedProject();
         var counts = {};
+        // The number beside a team is its tickets for the picked member, so it is
+        // what the lists show once the team is picked. Every team stays listed.
         (pipelines || []).forEach(function(p) {
-            if (project === 'all' || p.project_id === project) counts[_ticketTeam(p)] = (counts[_ticketTeam(p)] || 0) + 1;
+            if (project === 'all' || p.project_id === project) counts[_ticketTeam(p)] = (counts[_ticketTeam(p)] || 0) + (_inMember(p) ? 1 : 0);
         });
         var teams = Object.keys(counts).sort(function(a, b) {
             return (a === 'unassigned') - (b === 'unassigned') || a.localeCompare(b);
@@ -7062,6 +7106,7 @@ EOF</code></pre>
 
     function setTeamFilter(team) {
         if (team) _lsSet(_TEAM_KEY, team); else _lsRemove(_TEAM_KEY);
+        _renderMemberOptions();  // its numbers follow the picked team
         renderPipelineList();
         updateWelcomeStats();
         _updateNavBadges();
@@ -7312,14 +7357,27 @@ EOF</code></pre>
                     note: 'Folder under stps/',
                     confirmLabel: 'Next',
                     onSubmit: function(folder) {
-                        _showStyledPrompt({
-                            title: 'File name for the STP',
-                            message: 'stps/' + folder + '/<name>. Named after the feature, as the team names its STPs; change it if you like.',
-                            defaultValue: dest.name || (jiraId + '.md'),
-                            note: 'Ends in .md',
-                            confirmLabel: 'Open PR',
-                            onSubmit: function(name) { pushToPR(jiraId, { stp_folder: folder, stp_filename: (name || '').trim() }); }
-                        });
+                        // A name the repo would refuse is asked for again, with what
+                        // is wrong, instead of failing after the dialog has closed.
+                        (function askName(value) {
+                            _showStyledPrompt({
+                                title: 'File name for the STP',
+                                message: 'stps/' + folder + '/<name>. Named after the feature, as the team names its STPs; change it if you like.',
+                                defaultValue: value,
+                                note: 'Only the file name: letters, digits, . _ - and no spaces',
+                                confirmLabel: 'Open PR',
+                                onSubmit: function(name) {
+                                    name = (name || '').trim();
+                                    if (name && !/\.md$/i.test(name)) name += '.md';
+                                    if (name && !/^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(name)) {
+                                        showToast('"' + name + '" cannot be a file name here: use letters, digits, . _ - only, with no folder and no spaces.', 'error');
+                                        askName(name);
+                                        return;
+                                    }
+                                    pushToPR(jiraId, { stp_folder: folder, stp_filename: name });
+                                }
+                            });
+                        })(dest.name || (jiraId + '.md'));
                     }
                 });
                 return;
@@ -8356,9 +8414,9 @@ EOF</code></pre>
             trends: trends || { history: [] },
             activity: (activityEvents || []).filter(function(ev) {
                 var p = (pipelines || []).filter(function(x) { return x.jira_id === ev.jira_id; })[0];
-                return !_teamFilter() || (p && _inTeam(p));
+                return (!_teamFilter() && !_memberFilter()) || (p && _inScope(p));
             }),
-            pipelines: _teamPipelines(),
+            pipelines: _scopedPipelines(),
             roi: extra[0].status === 'fulfilled' ? extra[0].value : null,
             engineering: extra[1].status === 'fulfilled' ? extra[1].value : null,
             insights: extra[2].status === 'fulfilled' ? ((extra[2].value && extra[2].value.insights) || []) : [],
@@ -8371,7 +8429,7 @@ EOF</code></pre>
 
     function _loadRuns(el) {
         setHtml(el, renderRunsHtml({
-            pipelines: _teamPipelines(),
+            pipelines: _scopedPipelines(),
             selectedId: _selectedRunId,
             filter: _runsFilter,
             jiraCache: jiraCache || {}
@@ -8380,7 +8438,7 @@ EOF</code></pre>
 
     async function _loadTraceability(el) {
         var runs = [];
-        var list = _teamPipelines();
+        var list = _scopedPipelines();
         for (var i = 0; i < list.length; i++) {
             var jid = list[i].jira_id;
             if (!(jid in _traceCache)) {
@@ -8479,7 +8537,7 @@ EOF</code></pre>
     // Counts on the nav rail: how many runs want a human, and the current autonomy
     // level. Both are derived from data already loaded, never fetched on their own.
     function _updateNavBadges() {
-        var attention = _teamPipelines().filter(function(p) {
+        var attention = _scopedPipelines().filter(function(p) {
             var ph = p.phases || {};
             return Object.keys(ph).some(function(k) {
                 return ATTENTION_STATUSES.indexOf(ph[k] && ph[k].status) !== -1;
