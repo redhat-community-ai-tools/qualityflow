@@ -491,6 +491,13 @@ def test_push_pr_folders_lists_the_design_docs_stps(env, monkeypatch):
     r = client.get("/api/pipelines/PUSH-8/push-pr/folders")
     assert r.json() == {"repo": "w8org/design-docs", "folders": ["sig-network", "sig-storage"], "folder": None,
                         "name": "PUSH-8.md"}
+    # The folder list is cached for the repo; the ticket's own folder and file
+    # name still come with every answer (the cached one used to drop both, so
+    # the dialog lost its suggested name for ten minutes).
+    monkeypatch.setattr(ui, "_github_api_get", lambda *a, **k: pytest.fail("the folder list is cached"))
+    assert client.get("/api/pipelines/PUSH-8/push-pr/folders").json() == r.json()
+    ui._stp_folder_cache.clear()
+    monkeypatch.setattr(ui, "_github_api_get", lambda *a, **k: [{"name": "sig-storage", "type": "dir"}])
 
     _seed_repos_yaml(ui.CONFIG, "example", primary="w8org/tests")
     assert client.get("/api/pipelines/PUSH-8/push-pr/folders").json() == {"repo": None, "folders": []}
@@ -890,6 +897,44 @@ def test_unverified_tests_are_not_pushed_but_the_stp_is(env, captured_requests, 
     assert r.status_code == 200, r.text
     assert "pytest not installed" in r.json()["skipped"]
     assert _trees_by_repo(captured_requests) == {"w8org/design-docs": [f"stps/sig-x/{jid}.md"]}
+
+
+def test_the_teams_own_stp_is_never_pushed(env, captured_requests, monkeypatch):
+    """An STP pulled in from the team's design-docs repo is already there: a
+    push would open a second PR with a copy of the team's file. Only verified
+    tests go anywhere, to the tests repo, with no folder or file name asked."""
+    _seed_repos_yaml(ui.CONFIG, "example", primary="w8org/tests", design_docs="w8org/design-docs")
+    monkeypatch.setattr(ui, "_GITHUB_TOKEN", "")
+    source = {"repo": "w8org/design-docs", "path": "stps/sig-x/own-plan.md", "pull_request": "https://github.com/w8org/design-docs/pull/7"}
+    push = lambda jid, **extra: client.post(f"/api/pipelines/{jid}/push-pr", headers=HDR,  # noqa: E731
+                                            json={"github_token": TOKEN, **extra})
+
+    # Nothing but the team's STP (and an STD): nothing to push, and it says why.
+    _seed_canonical(env, "PUSH-13", phases={k: v for k, v in _PHASES.items() if k != "codegen"})
+    (env / "PUSH-13" / "python-tests" / "test_qf_widget.py").unlink()
+    (env / "PUSH-13" / "stp" / "PUSH-13_stp_source.yaml").write_text(yaml.safe_dump(source))
+    r = push("PUSH-13", stp_folder="sig-x", stp_filename="copy.md")
+    assert r.status_code == 409, r.text
+    assert "the team's own (w8org/design-docs/stps/sig-x/own-plan.md)" in r.json()["detail"]
+    assert captured_requests == []
+
+    # With verified tests: one PR, to the tests repo, and no STP anywhere.
+    _seed_canonical(env, "PUSH-14")
+    (env / "PUSH-14" / "stp" / "PUSH-14_stp_source.yaml").write_text(yaml.safe_dump(source))
+    r = push("PUSH-14")
+    assert r.status_code == 200, r.text
+    assert _trees_by_repo(captured_requests) == {"w8org/tests": ["tests/qualityflow/PUSH-14/test_qf_widget.py"]}
+    assert r.json()["pr"]["target_repo"] == "w8org/tests"
+
+
+def test_a_refused_stp_file_name_says_which_name(env, captured_requests, monkeypatch):
+    _seed_canonical(env, "PUSH-15")
+    _seed_repos_yaml(ui.CONFIG, "example", primary="w8org/tests", design_docs="w8org/design-docs")
+    monkeypatch.setattr(ui, "_GITHUB_TOKEN", "")
+    r = client.post("/api/pipelines/PUSH-15/push-pr", headers=HDR,
+                    json={"github_token": TOKEN, "stp_folder": "sig-x", "stp_filename": "stps/sig-x/my plan.md"})
+    assert r.status_code == 400 and "'stps/sig-x/my plan.md'" in r.json()["detail"], r.text
+    assert "no folder and no spaces" in r.json()["detail"] and captured_requests == []
 
 
 def test_only_unverified_tests_to_push_is_refused(env, captured_requests, monkeypatch):

@@ -422,9 +422,43 @@ def test_members_lists_distinct_actors_without_unattributed(env):
                            "std": {"status": "completed", "actor": "anonymous"}})
     body = client.get("/api/members?project=all").json()
     assert body["members"] == [
-        {"email": "alice@example.com", "name": "Alice A", "runs": 1},
-        {"email": "bob@example.com", "name": "Bob", "runs": 1},
+        {"email": "alice@example.com", "name": "Alice A", "runs": 1, "tickets": 1},
+        {"email": "bob@example.com", "name": "Bob", "runs": 1, "tickets": 1},
     ]
+
+
+def test_a_member_is_counted_in_tickets_and_every_ticket_names_its_members(env):
+    """The picker's number is tickets, not runs, and the ticket list carries who
+    ran each ticket, so picking a name shows that many tickets in the list."""
+    _seed_team(env)
+    # Alice runs two more steps of one new ticket: 3 runs in all, on 2 tickets.
+    _state(env, "MEM-14", {"stp": {"status": "completed", "actor": "Alice@Example.com"},
+                           "std": {"status": "completed", "actor": "alice@example.com",
+                                   "history": [{"status": "failed", "actor": "api-key"}]}})
+    alice = client.get("/api/members?project=all").json()["members"][0]
+    assert (alice["email"], alice["runs"], alice["tickets"]) == ("alice@example.com", 3, 2)
+    by_id = {p["jira_id"]: p["members"] for p in client.get("/api/pipelines").json()}
+    assert by_id == {"MEM-11": ["alice@example.com", "bob@example.com"],  # a history-only attempt counts
+                     "MEM-12": [],                                         # nobody attributed
+                     "MEM-14": ["alice@example.com"]}                      # once, and never the shared key
+    # The same rule as the metrics' ?member=: the tickets the list shows are the ones they measure.
+    for who in ("alice@example.com", "bob@example.com"):
+        measured = {t["jira_id"] for t in client.get(f"/api/metrics/roi?project=all&member={who}").json()["per_ticket"]}
+        assert measured <= {j for j, m in by_id.items() if who in m}
+
+
+def test_both_pickers_scope_the_ticket_lists_and_count_tickets():
+    html = (ROOT / "ui" / "index.html").read_text()
+    assert 'id="memberFilter" onchange="setMemberFilter()"' in html
+    assert "' (' + m.runs + ')'" not in html          # the number used to be runs beside a ticket count
+    assert "function _inScope(p) { return _inTeam(p) && _inMember(p); }" in html
+    assert ".filter(_inTeam)" not in html             # no list is scoped by the team alone
+    # The project's config and a person's own keys are two buttons: two icons, both named.
+    header = html[html.index('id="projectSettingsBtn"'):html.index('id="notifBell"')]
+    project, mine = header.split('onclick="openUserSettings()"')
+    assert ">Project</span>" in project and ">My settings</span>" in mine
+    gear = "M10.325 4.317"
+    assert gear not in project and gear in mine
 
 
 def test_headline_rollup_insights_and_drift_follow_the_member(env, monkeypatch):
