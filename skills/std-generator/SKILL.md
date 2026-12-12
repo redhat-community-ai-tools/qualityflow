@@ -22,7 +22,8 @@ Transforms **all scenarios** from a Software Test Plan (STP) into **ONE comprehe
 **Key Features:**
 
 - Generates ONE file for ALL scenarios (not one file per scenario)
-- Automatically adds pattern metadata to all scenarios
+- Automatically adds pattern metadata to every scenario that has a pattern library
+  to draw on (PATTERN ENHANCEMENT, scenario gate)
 - Infers helper libraries from matched patterns
 - Generates code templates from pattern library
 - Ready for downstream code generation
@@ -425,6 +426,7 @@ scenarios:
     # below (patterns, variables, test_structure, test_steps, assertions).
 
     # ===== PATTERN METADATA (AUTO-GENERATED, tier mode only) =====
+    # (see "Scenario gate" under PATTERN ENHANCEMENT: not every tier-mode scenario has it)
     patterns:
       primary: "{matched_primary_pattern}"
       secondary:
@@ -680,18 +682,33 @@ auto-detected projects do not have pattern libraries, decorators, or project-spe
 helpers. Auto-mode scenarios use a simpler structure: `test_objective`, `test_steps`,
 `assertions`, and reference `code_generation_config`.
 
+**Scenario gate:** in tier mode a scenario gets pattern metadata (`patterns`, and
+`pattern_id` / `code_template` on its steps) only when both hold:
+
+- **Its tier is generated:** a tier config with `enabled: true` takes the scenario.
+  A tier whose config has `enabled: false` is a label only: its tests are written
+  elsewhere.
+- **The project has a pattern library for that tier:**
+  `{project_context.config_dir}/patterns/tier{N}_patterns.yaml`. `patterns/` is an
+  optional directory. Without the file there are no pattern ids to choose from, and
+  none may be invented.
+
+A scenario that fails either one gets no `patterns` section and no `pattern_id` or
+`code_template`: it has the auto-mode structure above.
+
 **Ginkgo-only sections:** `variables`, `test_structure`, `code_structure`, and the
 v2.1 code-template transformations (`supplemental.md`) are Ginkgo constructs. Add
-them only to tier-mode scenarios whose tier config has `framework: "ginkgo-v2"` —
-never in auto mode, and never for another framework.
+them only to tier-mode scenarios whose tier config has `framework: "ginkgo-v2"` and
+`enabled: true` — never in auto mode, never for another framework, and never for a
+disabled tier.
 
-**CRITICAL (tier mode only):** All scenarios MUST include pattern metadata for production-ready STD.
+**CRITICAL (tier mode only):** Every scenario that passes the scenario gate MUST include pattern metadata for production-ready STD.
 
 **Auto-discovery guard:** If `project_context.config_dir` is null, skip this entire
 Pattern Enhancement section. Auto-mode scenarios use `code_generation_config` from the
 STD YAML metadata instead of pattern libraries.
 
-For each scenario, analyze the description and automatically add pattern metadata using the rules below.
+For each scenario that passes the scenario gate, analyze the description and automatically add pattern metadata using the rules below.
 
 ### Pattern Matching Rules
 
@@ -856,8 +873,10 @@ Before outputting the STD YAML, validate ALL of the following:
 - [ ] No "TODO" or placeholder values
 - [ ] All scenario test_ids follow format: TS-{JIRA_ID}-{NUM:03d}
 
-**Pattern Enhancement (tier mode only):**
+**Pattern Enhancement (tier mode only; "ALL scenarios" here means the ones that pass
+the scenario gate):**
 
+- [ ] No other scenario has `patterns`, `pattern_id` or `code_template`
 - [ ] ALL scenarios have `patterns` section with `primary` field
 - [ ] ALL scenarios have `patterns.helpers_required` array
 - [ ] ALL scenarios have `patterns.decorators` array
@@ -871,8 +890,8 @@ Before outputting the STD YAML, validate ALL of the following:
 - [ ] `code_generation_config.std_version` is "2.1-enhanced"
 - [ ] `code_generation_config.package_name` is inferred from owning_sig (tier mode)
 
-**Ginkgo tiers only** (tier mode, `framework: "ginkgo-v2"`; skip in auto mode and for
-any other framework):
+**Ginkgo tiers only** (tier mode, `framework: "ginkgo-v2"`, `enabled: true`; skip in
+auto mode, for any other framework and for a disabled tier):
 
 - [ ] ALL scenarios have `code_structure` field
 - [ ] ALL scenarios have `variables` section

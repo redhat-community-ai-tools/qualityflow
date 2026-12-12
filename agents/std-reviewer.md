@@ -63,12 +63,14 @@ If not found, skip traceability review (Dimension 1).
 
 Invoke the **review-rules-extractor** skill.
 
-### Step 4: Load Pattern Library
+### Step 4: Load Pattern Libraries
 
-Read pattern library from:
+Read the pattern libraries, one file per tier, from:
 ```
-{project_context.config_dir}/patterns/tier1_patterns.yaml
+{project_context.config_dir}/patterns/tier{N}_patterns.yaml
 ```
+
+A tier without one: Dimension 3 does not apply to its scenarios.
 
 ### Step 5: Invoke std-reviewer Skill
 

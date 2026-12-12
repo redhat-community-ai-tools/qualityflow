@@ -131,17 +131,18 @@ piece of data came from (config files, repo scans, static override, or defaults)
 **If extraction fails entirely:** Log a warning and continue without project-specific
 rules. The std-reviewer skill's general rules still apply.
 
-### Step 4: Load Pattern Library
+### Step 4: Load Pattern Libraries
 
-Read the pattern library for pattern validation (Dimension 3):
+Read the pattern libraries for pattern validation (Dimension 3), one file per tier:
 ```
-{project_context.config_dir}/patterns/tier1_patterns.yaml
+{project_context.config_dir}/patterns/tier{N}_patterns.yaml
 ```
 
-**If pattern library not found:**
-- Log a warning: "Pattern library not found. Pattern library validation will use rule-based checks only."
-- Set `pattern_library_available: false`
+**If a tier has no pattern library:**
+- Log a warning: "No pattern library for {tier}. Dimension 3 does not apply to its scenarios."
 - Continue
+
+**If the project has none at all:** also set `pattern_library_available: false`.
 
 ### Step 5: Invoke std-reviewer Skill
 

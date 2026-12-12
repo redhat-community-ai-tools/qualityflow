@@ -905,6 +905,9 @@ Contains YAML files with code patterns for the test generators:
 
 - `tier{N}_patterns.yaml` -- Per-tier code patterns (one file per tier)
 
+A tier without a file gets no pattern metadata in its STDs, and the STD review
+does not ask for it.
+
 Fresh LSP patterns extracted at runtime take priority over these historical
 patterns.
 
