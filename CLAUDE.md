@@ -342,6 +342,12 @@ When `test_strategy: "tier"`, tiers are defined by the project's `tier*.yaml` co
 Each tier config specifies its own language, framework, and scope. Teams can define any
 number of tiers (tier1.yaml, tier2.yaml, tier3.yaml, etc.) using the `tier.yaml.example` template.
 
+A tier config with `enabled: false` still labels STP and STD scenarios, but generates
+nothing unless another, enabled config takes the same tier: stub-generator and
+test-generator skip its scenarios, and the STD review does not count them as missing
+stubs (`validate_std.py --config-dir`). A Python tier's `markers` (e.g. `tier3`) are
+carried onto its stubs and tests as pytest markers.
+
 Unit Tests are always available as a built-in tier (developer-responsibility, not auto-generated).
 
 ### Auto Mode (Detection-Driven)

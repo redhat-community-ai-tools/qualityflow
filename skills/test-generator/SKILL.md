@@ -104,10 +104,11 @@ command line, and the target repo's CI never runs it.
 
 ## CRITICAL REQUIREMENT
 
-**Generate ONE test case per STD scenario. No exceptions.**
+**Generate ONE test case per scenario of the working set (Step 2.5). No exceptions.**
 
 - 19 STD scenarios → 19 generated test functions/blocks
-- Pattern-based file grouping is allowed, but EVERY scenario gets a test
+- 19 STD scenarios, 4 of them in a tier whose config has `enabled: false` → 15, and the 4 reported as skipped
+- Pattern-based file grouping is allowed, but EVERY scenario of the working set gets a test
 
 ---
 
@@ -139,6 +140,11 @@ Each tier config provides:
 - `imports` — organized by category (standard, framework, project)
 - `build_command` — validation command
 - `test_patterns` — naming conventions
+- `markers` (optional) — pytest marks every test of this tier carries (see the
+  Python rules below)
+
+Note the tier configs with `enabled: false` as well. They are not language
+targets, but Step 2.5 needs their `tier` labels.
 
 ### Step 2: Read STD YAML
 
@@ -157,7 +163,7 @@ Extract:
   case migrated from Polarion links its own requirement.
 - Each scenario's `polarion_id`, if any. See the Python rules below.
 
-### Step 2.5: Filter by Coverage Status and Priority
+### Step 2.5: Filter by Coverage Status, Disabled Tiers and Priority
 
 **Coverage filtering (existing behavior):**
 
@@ -168,6 +174,15 @@ reference comment in the output file:
 ```go
 // Scenario {scenario_id}: covered by existing test {covered_by.test_function}
 ```
+
+**Disabled-tier filtering:**
+
+Remove scenarios whose tier the project turned off: a tier config with
+`enabled: false` matches the scenario's tier (by prefix: scenario tier
+"Tier 1 (Functional)" matches config tier "Tier 1") and no enabled config
+takes the scenario. That tier's tests are written elsewhere (in the product repo's own
+suite, for example). No test code and no comment is generated for them; log
+`"Skipping {N} scenarios in disabled tiers: {tier} ({test_ids})"`.
 
 **Priority filtering (new):**
 
@@ -185,6 +200,7 @@ If `priority_filter` is provided:
 If `priority_filter` is null, all scenarios proceed (default behavior).
 
 **Final working set:** Scenarios with (`coverage_status` != EXISTING_COVERAGE)
+AND (tier not disabled)
 AND (`priority` == priority_filter OR priority_filter is null OR priority
 field missing)
 
@@ -430,8 +446,9 @@ class TestFeature:
   Polarion Toggle says, stacked above `qf_test_id`. Its stub listed the id under
   `Markers:`; now the test is implemented, the real decorator is right (a
   repo's sync job may then mark the case Automated).
-- Every marker the stub lists under `Markers:`, and the scenario's STD `marker`
-  (e.g. `tier3` from `scenario_tiers`), becomes a real `@pytest.mark.{name}`
+- Every marker the stub lists under `Markers:`, the scenario's STD `marker`
+  (e.g. `tier3` from `scenario_tiers`), and in tier mode every entry of its
+  tier config's `markers`, becomes a real `@pytest.mark.{name}`
   decorator on the test, stacked above `qf_test_id`. The target suite registers
   its own markers (under `--strict-markers` any other one fails collection);
   never invent one it does not register.
@@ -501,10 +518,13 @@ check; never report a test as passing.
 
 After all files generated:
 
-1. Count STD scenarios per tier/type
+1. Count the working set's scenarios (Step 2.5) per tier/type
 2. Count generated test cases per language
-3. Verify 1:1 mapping: every scenario has a test
+3. Verify 1:1 mapping: every scenario of the working set has a test
 4. Report missing scenario IDs
+
+A scenario Step 2.5 removed (existing coverage, a disabled tier, another
+priority) is not missing: report its count by reason.
 
 **Priority filter applied:** If `priority_filter` was provided, validation
 counts should match filtered scenarios only, not total STD scenarios. Report:

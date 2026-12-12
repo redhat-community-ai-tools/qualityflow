@@ -49,14 +49,15 @@ For other languages: `outputs/{JIRA_ID}/std/{language}-tests/`
 
 ## CRITICAL REQUIREMENT
 
-**Generate ONE test stub per STD scenario. No exceptions.**
+**Generate ONE test stub per scenario of the working set (Step 2.5). No exceptions.**
 
 - CORRECT: 12 STD scenarios, 1 Go config enabled → 12 stub functions
 - CORRECT: 12 STD scenarios (9 in tier A, 3 in tier B), two tier configs → 9 stubs in language A + 3 in language B
+- CORRECT: 12 STD scenarios (9 in tier A, 3 in tier B whose config has `enabled: false`) → 9 stubs, 3 reported as skipped
 - WRONG: 12 STD scenarios → 5 test files with some scenarios omitted
 
-**Pattern-based file grouping is allowed**, but **EVERY scenario must get
-a test stub in at least one language.**
+**Pattern-based file grouping is allowed**, but **EVERY scenario of the working
+set must get a test stub in at least one language.**
 
 ---
 
@@ -101,8 +102,13 @@ Each tier config provides:
 - `reference_tests` (optional) — URLs to example test files
 - `imports` — organized by category
 - `default_package` — package name for Go files
+- `markers` (optional) — pytest marks every test of this tier carries (see
+  **Framework: Python `pytest`**)
 
-### Step 2.5: Filter by Coverage Status and Priority
+Note the tier configs with `enabled: false` as well. They are not language
+targets, but Step 2.5 needs their `tier` labels.
+
+### Step 2.5: Filter by Coverage Status, Disabled Tiers and Priority
 
 **Coverage filtering (existing behavior):**
 
@@ -111,6 +117,16 @@ set. These represent behaviors already covered by existing tests and do not
 need stubs generated.
 
 Log the count: `"Skipping {N} scenarios with existing coverage"`
+
+**Disabled-tier filtering:**
+
+Remove scenarios whose tier the project turned off: a tier config with
+`enabled: false` matches the scenario's tier (the prefix match of Step 3) and
+no enabled config takes the scenario. That tier's tests are written elsewhere (in the product
+repo's own suite, for example), so its scenarios stay in the STD for
+traceability and get no stub.
+
+Log the count: `"Skipping {N} scenarios in disabled tiers: {tier} ({test_ids})"`
 
 **Priority filtering (new):**
 
@@ -128,10 +144,12 @@ If `priority_filter` is provided:
 If `priority_filter` is null, all scenarios proceed (default behavior).
 
 **Final working set:** Scenarios with (`coverage_status` != EXISTING_COVERAGE)
+AND (tier not disabled)
 AND (`priority` == priority_filter OR priority_filter is null OR priority
 field missing)
 
-Scenarios from the final working set proceed to Step 3.
+Scenarios from the final working set proceed to Step 3. If it is empty,
+generate no files and report why.
 
 ### Step 3: Map Scenarios to Language Targets
 
@@ -150,9 +168,10 @@ Scenarios from the final working set proceed to Step 3.
 **Result:** A map of `{language_config: [scenario1, scenario2, ...]}`
 
 **Validation after mapping:**
-Every STD scenario must be assigned to at least one language. If any
-scenario is unassigned (e.g., a Tier 2 scenario exists but no config
-maps to Tier 2), log a warning listing the unmapped scenarios.
+Every scenario of the working set must be assigned to at least one language.
+If any is unassigned (e.g., a Tier 2 scenario exists but no config, enabled
+or not, maps to Tier 2), log a warning listing the unmapped scenarios. A
+scenario of a disabled tier is not unmapped: Step 2.5 already removed it.
 
 ### Step 4: Generate Stubs Per Language
 
@@ -179,8 +198,13 @@ After all files generated:
 1. Count STD scenarios assigned to each language: `N_assigned`
 2. Count generated stubs per language: `N_stubs`
 3. Verify: `N_stubs == N_assigned` for each language
-4. Verify: every STD scenario appears in at least one language's stubs
-5. If any scenario is missing: ERROR + list missing scenario IDs
+4. Verify: every scenario of the working set (Step 2.5) appears in at least
+   one language's stubs
+5. If any of them is missing: ERROR + list missing scenario IDs
+
+A scenario Step 2.5 removed (existing coverage, a disabled tier, another
+priority) is not missing. Report its count, never an ERROR, and write no stub
+for it.
 
 **Priority filter applied:** If `priority_filter` was provided, validation
 counts should match filtered scenarios only, not total STD scenarios. Report:
@@ -198,6 +222,9 @@ Generate summary per language:
 - Scenarios assigned, stub files generated
 - Total lines
 - Coverage validation result (PASS/FAIL)
+
+And once, for the run: the scenarios Step 2.5 skipped, by reason (existing
+coverage, disabled tier with its tier label, priority).
 
 ---
 
@@ -435,6 +462,11 @@ class TestFeatureName:
   `scenario_tiers`, e.g. a Tier 3 that maps to `tier3`) MUST list it. In a suite
   that gives every unmarked test its default tier, a test without that marker
   runs in the default lane.
+  **Exception:** in tier mode, a scenario whose tier config lists `markers`
+  (e.g. `markers: ["tier3"]` in `tier3.yaml`) MUST list each of them: under its
+  test's `Markers:`, or under the class's when every test of the class is in
+  that tier. validate_std.py fails a stub that lists neither
+  (`stubs.tier_markers`).
   **Exception:** a scenario with a `polarion_id` MUST list `polarion("{polarion_id}")`
   under its test's `Markers:` (see **Polarion Marker**).
   If no non-implicit markers apply, **omit the `Markers:` section entirely**.
@@ -855,7 +887,9 @@ by a human reading one test.
 
 Stub generation succeeds when:
 
-- Every STD scenario has a corresponding stub function in at least one language
+- Every scenario of the working set (Step 2.5) has a corresponding stub function
+  in at least one language, and no scenario of a disabled tier has one
+- Every Python stub of a tier whose config lists `markers` lists them under `Markers:`
 - Every stub has PSE documentation (Preconditions/Steps/Expected)
 - Every stub carries its own `STP:` line (not just the file header)
 - Each test verifies **ONE thing** with ONE Expected (a migrated Polarion case
@@ -883,12 +917,16 @@ Stub generation succeeds when:
 - Error: "No enabled language configs found in {project_context.config_dir}/"
 - Suggestion: "Create a {language}.yaml config with `enabled: true`"
 - Exit
+- Not when every scenario is in a disabled tier (Step 2.5 leaves an empty
+  working set): that is the project's choice. Report it and write no files
 
 **Unmapped scenarios (warning, not fatal):**
 
 - Warning: "N scenarios have no matching language config (tier: X)"
 - List scenario IDs
 - Continue with mapped scenarios
+- Not for a tier whose config has `enabled: false`: that is the project's
+  choice, handled in Step 2.5
 
 ---
 

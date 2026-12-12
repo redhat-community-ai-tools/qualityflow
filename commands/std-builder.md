@@ -323,6 +323,10 @@ python3 skills/std-reviewer/validate_std.py \
   --stubs outputs/{JIRA_ID}/std/python-tests outputs/{JIRA_ID}/std/go-tests
 ```
 
+In tier mode add `--config-dir {project_context.config_dir}`: without it the
+validator cannot know which tiers have `enabled: false`, and fails their
+scenarios for having no stub.
+
 After all generation completes successfully:
 
 **Tool:** Skill

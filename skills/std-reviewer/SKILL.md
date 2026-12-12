@@ -26,7 +26,8 @@ hand).** From the repo root:
 
 ```bash
 python3 skills/std-reviewer/validate_std.py <std_yaml> \
-  [--stp <stp_file>] [--stubs DIR ...] [--priority P0] [--polarion-lint] [--stub-marks MARK ...] [--yaml]
+  [--stp <stp_file>] [--stubs DIR ...] [--priority P0] [--polarion-lint] [--stub-marks MARK ...] \
+  [--config-dir DIR] [--yaml]
 ```
 
 The STP defaults to `document_metadata.stp_reference.file` and the stub dirs to
@@ -35,7 +36,13 @@ the STD path. Add `--polarion-lint` when `project_context.feature_toggles.polari
 is true: every Python stub's `def` line must then carry `# noqa: PID001`
 (`stubs.polarion_lint`). Add `--stub-marks <marks>` when `project_context.stub_marks`
 is set: every Python stub test must carry `@pytest.mark.<mark>` for each
-(`stubs.stub_marks`). With no shell, check that by hand too, like the rest.
+(`stubs.stub_marks`). Add `--config-dir {project_context.config_dir}` in tier mode
+(the directory holds the project's `tier*.yaml`): a scenario of a tier that a
+config with `enabled: false` names, and that no enabled config takes, then needs
+no stub and must have none (`stubs.coverage`), and every Python stub of a tier
+whose config lists `markers` must list them under its own `Markers:`, or under
+its class's when every test of the class is in that tier (`stubs.tier_markers`).
+With no shell, check that by hand too, like the rest.
 
 - Exit code 0: no errors (warnings may still be listed — relay them).
 - Exit code 1: at least one FAIL — every listed error is a finding.
@@ -65,7 +72,8 @@ stub file: module reference header, per-test reference line, the Python
 `[TS-...]` docstring id tag, no `@pytest.mark.qf_test_id` on a stub (pytest still
 imports the module, so a `--strict-markers` repo that does not register the mark
 fails collection), PSE sections, collection disabled, implementation leakage,
-and stub <-> scenario coverage by id. The reference is `STP:` when the STD has an STP and
+and stub <-> scenario coverage by id (EXISTING_COVERAGE scenarios, and with
+`--config-dir` those of a disabled tier, have no stub). The reference is `STP:` when the STD has an STP and
 `Jira:` when it does not (bug fixes and other non-STP inputs) — exactly one of
 the two, per test. With no STP, `document_metadata.jira_url` replaces
 `stp_reference`. A scenario with its own `jira_url` must be linked by that exact
@@ -459,7 +467,8 @@ measurement X"; GOOD: "1. Measure network connectivity downtime during rolling u
 Stubs must cover all integration areas in the STD scenarios.
 **MAJOR:** STD has upgrade scenarios but no upgrade stub file; migration scenarios but no
 migration stub. **MINOR:** area stubs exist but miss some scenarios (including
-snapshot/restore areas).
+snapshot/restore areas). A scenario of a tier the project turned off (Step 1,
+`--config-dir`) has no stub by design: never a finding here.
 
 ---
 

@@ -7,7 +7,8 @@ traceability to the source STP, and the generated stub files.
 
 Usage:
     python3 skills/std-reviewer/validate_std.py <std_yaml> \
-        [--stp <stp_file>] [--stubs DIR ...] [--priority P0] [--polarion-lint] [--yaml]
+        [--stp <stp_file>] [--stubs DIR ...] [--priority P0] [--polarion-lint]
+        [--config-dir DIR] [--yaml]
     python3 skills/std-reviewer/validate_std.py --scenarios <scenario_list_yaml>
 
 The second form validates a scenario list feeding std-builder when there is
@@ -371,6 +372,61 @@ def markers_block(doc):
     return "\n".join(out)
 
 
+# A marker's name however it is written: `tier3`, `pytest.mark.tier3`, `tier3("x")`.
+MARKER_NAME = r"@?(?:pytest\.mark\.)?([A-Za-z_]\w*)"
+
+
+def marker_names(doc):
+    """The marker names a docstring lists under Markers:, arguments dropped."""
+    return re.findall(r"^\s*-\s*" + MARKER_NAME, markers_block(doc), re.M)
+
+
+def tier_configs(config_dir):
+    """The project's tier*.yaml as the generators read them: the tier label
+    (None when the file names none: enabled, it takes every scenario), enabled,
+    language and marker names. A file that does not parse is config/validate.py's
+    to report."""
+    out = []
+    for path in sorted(glob.glob(os.path.join(config_dir, "tier*.yaml"))):
+        try:
+            doc = yaml.safe_load(open(path, encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        marks = doc.get("markers") or []
+        names = [re.match(MARKER_NAME, str(m).strip()) for m in (marks if isinstance(marks, list) else [marks])]
+        out.append({"tier": str(doc["tier"]).strip() if doc.get("tier") else None,
+                    # Off only when the file says so: anything else is checked as
+                    # it was before the validator read tier files.
+                    "enabled": str(doc.get("enabled")).strip().lower() not in ("false", "no", "off", "0"),
+                    "language": str(doc.get("language") or "").lower(),
+                    "markers": [m[1] for m in names if m]})
+    return out
+
+
+def tiers_of(scenario, tiers):
+    """The tier configs a scenario routes to. Its label may add the display
+    name: "Tier 2 (End-to-End)" is "Tier 2", and "Tier 10" is not "Tier 1"."""
+    label = str(scenario.get("tier") or "").strip()
+    return [t for t in tiers
+            if t["tier"] is None or re.match(re.escape(t["tier"]) + r"(?!\w)", label, re.I)]
+
+
+def generation_off(scenario, tiers):
+    """True when the project generates nothing for the scenario's tier: a
+    tier*.yaml with `enabled: false` names that tier and no enabled one takes
+    the scenario."""
+    mine = tiers_of(scenario, tiers)
+    return any(t["tier"] and not t["enabled"] for t in mine) and not any(t["enabled"] for t in mine)
+
+
+def tier_markers(scenario, tiers):
+    """The pytest marks the scenario's tier config gives every test of the tier."""
+    return list(dict.fromkeys(m for t in tiers_of(scenario, tiers)
+                              if t["enabled"] and t["language"] == "python" for m in t["markers"]))
+
+
 def source_problem(doc, scenario):
     """Why a stub's Source: line does not cover what its source lacked, or None."""
     missing = scenario.get("source_missing") or []
@@ -413,7 +469,7 @@ def links_jira(text, url):
     return re.search(r"^[\s/*]*Jira:\s*%s(?:\s+#.*)?\s*$" % re.escape(url), text, re.M) is not None
 
 
-def python_stubs(path, text, rep, by_id):
+def python_stubs(path, text, rep, by_id, tier_marks=None):
     """Returns the test ids found. Flags marker, PSE and body problems."""
     name = os.path.basename(path)
     try:
@@ -436,6 +492,19 @@ def python_stubs(path, text, rep, by_id):
                  "%s: `%s` on a design stub would mark its Polarion case Automated on merge; "
                  "list the id under Markers: instead" % (name, live.group(0)))
 
+    def tier_needs(fn):
+        tid = PY_TEST_ID.findall(ast.get_docstring(fn) or "")[:1]
+        return (tier_marks or {}).get(tid[0], ()) if tid else ()
+
+    # A class's Markers: reach every test in it, so they count for a tier's
+    # marker only when every test of the class is in that tier.
+    class_marks = {}
+    for cls in ast.walk(tree):
+        if isinstance(cls, ast.ClassDef):
+            tests = [f for f in cls.body if isinstance(f, ast.FunctionDef) and f.name.startswith("test")]
+            shared = [m for m in marker_names(ast.get_docstring(cls) or "")
+                      if all(m in tier_needs(f) for f in tests)]
+            class_marks.update((f, shared) for f in tests)
     ids = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test"):
@@ -467,6 +536,13 @@ def python_stubs(path, text, rep, by_id):
             problem = source_problem(doc, by_id.get(tid, {}))
             if problem:
                 rep.fail("stubs.source_note", "%s: %s" % (where, problem))
+            # An unmarked test runs in the suite's default lane, not its tier's.
+            listed = marker_names(doc) + class_marks.get(node, [])
+            for mark in tier_needs(node):
+                if mark not in listed:
+                    rep.fail("stubs.tier_markers",
+                             "%s: no `- %s` under its Markers: (its tier's tier*.yaml lists the marker)"
+                             % (where, mark))
         missing = [s for s in PSE if s not in doc]
         # Every test states its own Preconditions, Steps and Expected.
         if missing:
@@ -545,33 +621,44 @@ def go_stubs(path, text, rep, by_id):
     return ids
 
 
-def check_stubs(dirs, scenarios, rep, priority=None):
+def check_stubs(dirs, scenarios, rep, priority=None, tiers=()):
     files = []
     for d in dirs:
         files += sorted(glob.glob(os.path.join(d, "**", "*stubs*.py"), recursive=True))
         files += sorted(glob.glob(os.path.join(d, "**", "*stubs*.go"), recursive=True))
     files = [f for f in files if "__pycache__" not in f]
     if not files:
-        rep.warn("stubs.present", "no stub files found in %s" % (dirs or "(none)"))
+        # Nothing to find when every scenario is in a tier the project turned off.
+        if not (scenarios and all(generation_off(s, tiers) for s in scenarios)):
+            rep.warn("stubs.present", "no stub files found in %s" % (dirs or "(none)"))
         return
     rep.ok("stubs.present")
 
     # A migrated case links its own Jira requirement and keeps its Polarion id.
     by_id = {s["test_id"]: s for s in scenarios if s.get("test_id")}
+    tier_marks = {tid: tier_markers(s, tiers) for tid, s in by_id.items()}
     found = []
     for path in files:
         text = open(path, encoding="utf-8").read()
-        found += (python_stubs if path.endswith(".py") else go_stubs)(path, text, rep, by_id)
+        if path.endswith(".py"):
+            found += python_stubs(path, text, rep, by_id, tier_marks)
+        else:
+            found += go_stubs(path, text, rep, by_id)
+    if any(tier_marks.values()):
+        rep.ok("stubs.tier_markers")
     if any(s.get("polarion_id") for s in scenarios):
         rep.ok("stubs.polarion_marker")
     if any(s.get("source_pse") in ("partial", "missing") or s.get("source_missing")
            or s.get("review_note") for s in scenarios):
         rep.ok("stubs.source_note")
 
+    # A tier the project turned off (its tests live elsewhere, e.g. in the
+    # product repo) keeps its scenarios in the STD and gets no stubs.
+    off = {tid for tid, s in by_id.items() if generation_off(s, tiers)}
     expected = {s["test_id"] for s in scenarios
                 if s.get("test_id")
                 and s.get("coverage_status") != "EXISTING_COVERAGE"
-                and (priority is None or base_priority(s.get("priority")) == priority)}
+                and (priority is None or base_priority(s.get("priority")) == priority)} - off
     found_set = set(found)
     if len(found) != len(found_set):
         dupes = sorted({i for i in found_set if found.count(i) > 1})
@@ -580,7 +667,11 @@ def check_stubs(dirs, scenarios, rep, priority=None):
     missing = sorted(expected - found_set)
     if missing:
         rep.fail("stubs.coverage", "scenarios with no stub: %s" % ", ".join(missing))
-    orphans = sorted(found_set - expected)
+    unwanted = sorted(found_set & off)
+    if unwanted:
+        rep.fail("stubs.coverage", "stubs for a tier whose tier*.yaml has enabled: false "
+                 "(the project generates nothing for it): %s" % ", ".join(unwanted))
+    orphans = sorted(found_set - expected - off)
     if orphans:
         rep.fail("stubs.coverage", "stubs with no STD scenario: %s" % ", ".join(orphans))
     rep.ok("stubs.coverage")
@@ -782,7 +873,7 @@ def resolve(path, base_dir):
 
 
 def validate(std, base_dir, stp_text=None, stub_dirs=(), priority=None, polarion_lint=False,
-             stub_marks=(), checkouts=()):
+             stub_marks=(), checkouts=(), tiers=()):
     rep = Report()
     scenarios = std.get("scenarios") or []
     meta = check_metadata(std, rep, base_dir)
@@ -791,7 +882,7 @@ def validate(std, base_dir, stp_text=None, stub_dirs=(), priority=None, polarion
     check_covered_by(scenarios, list(checkouts), rep)
     if stp_text is not None:
         check_traceability(stp_text, scenarios, rep)
-    check_stubs(list(stub_dirs), scenarios, rep, priority)
+    check_stubs(list(stub_dirs), scenarios, rep, priority, tiers)
     if polarion_lint:
         check_polarion_lint(stub_dirs, rep)
     if stub_marks:
@@ -1144,6 +1235,10 @@ def main(argv=None):
     ap.add_argument("--checkouts", nargs="*", metavar="DIR",
                     help="product/tests checkouts that covered_by claims must exist in "
                          "(default: every *_REPO_PATH variable that is a directory)")
+    ap.add_argument("--config-dir", metavar="DIR",
+                    help="the project's config dir (project_context.config_dir), for its "
+                         "tier*.yaml: a tier with `enabled: false` needs no stubs, and a "
+                         "Python tier's `markers` must be listed under its stubs' Markers:")
     ap.add_argument("--yaml", action="store_true", help="YAML report output")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args(argv)
@@ -1186,9 +1281,14 @@ def main(argv=None):
         stub_dirs = sorted(d for d in glob.glob(os.path.join(base_dir, "*-tests"))
                            if os.path.isdir(d))
 
+    if args.config_dir and not os.path.isdir(args.config_dir):
+        print("error: --config-dir %s is not a directory" % args.config_dir, file=sys.stderr)
+        sys.exit(2)
+    tiers = tier_configs(args.config_dir) if args.config_dir else []
+
     checkouts = default_checkouts() if args.checkouts is None else args.checkouts
     failed = render(validate(std, base_dir, stp_text, stub_dirs, args.priority,
-                             args.polarion_lint, args.stub_marks, checkouts), args.yaml)
+                             args.polarion_lint, args.stub_marks, checkouts, tiers), args.yaml)
     sys.exit(1 if failed else 0)
 
 
