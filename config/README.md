@@ -614,6 +614,9 @@ Key sections (vary by language):
 - **helper_libraries** -- Test helper package import paths
 - **timeout_constants** -- Named timeout constants available in the framework
 - **test_patterns** -- Framework-specific naming conventions
+- **markers** -- pytest marks every test of the tier carries (Python tiers):
+  a stub lists them under `Markers:`, the generated test gets
+  `@pytest.mark.<name>`. Leave out a marker the suite adds by itself
 - **reference_guide** -- URL to team's testing guide for this tier
 - **reference_tests** -- URLs to example test files
 
@@ -714,7 +717,10 @@ config directory:
 - **Code generation:** Reads framework, imports, and patterns from
   each tier's config file
 - **Routing:** Each tier config's `enabled` field controls whether
-  that tier's generator runs
+  that tier's generator runs. A tier with `enabled: false` is still a label
+  for STP and STD scenarios (its tests are written elsewhere): unless another,
+  enabled config takes the same tier, they get no stubs and no tests, and the
+  STD review does not count them as missing (`validate_std.py --config-dir`)
 - **STP labels:** From tier config's `tier` + `display_name` fields
   (e.g., "Tier 1 (Functional)", "Tier 3 (Specialized)")
 
