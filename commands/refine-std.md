@@ -259,7 +259,9 @@ and the log reports by group.
 
 **Dimension 3 — Pattern Matching Correctness:**
 
-- Read the pattern library from `{project_context.config_dir}/patterns/tier1_patterns.yaml`
+- Read the pattern library of the scenario's tier,
+  `{project_context.config_dir}/patterns/tier{N}_patterns.yaml`. Never add a pattern
+  id it does not define
 - Fix incorrect primary pattern assignments
 - Add missing helper patterns or decorators
 - Correct pattern parameter references

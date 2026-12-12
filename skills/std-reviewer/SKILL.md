@@ -240,10 +240,16 @@ tier), or `test_type` in auto mode without `scenario_tiers`; `priority`
 verbatim from STP); `stp_scenario_id` (v2.1: e.g. "TS-01", verbatim); `test_objective`
 (title, what, why, acceptance_criteria); `test_data` (resource_definitions and/or
 api_endpoints); `test_steps` (setup, test_execution, cleanup arrays); `assertions`
-(≥1). Tier mode adds `patterns` (primary + helpers); Ginkgo tiers (tier config
-`framework: "ginkgo-v2"`) also add `variables` (closure_scope array), `test_structure`
-(describe/context/it) and `code_structure`. Never ask for these four in auto mode,
-or the last three for another framework (std-generator, Ginkgo-only sections).
+(≥1). Tier mode adds, for a scenario whose tier is generated (a tier config with
+`enabled: true` takes it): `patterns` (primary + helpers) when the project has a
+pattern library for that tier
+(`{project_context.config_dir}/patterns/tier{N}_patterns.yaml`), and on a Ginkgo tier
+(tier config `framework: "ginkgo-v2"`) also `variables` (closure_scope array),
+`test_structure` (describe/context/it) and `code_structure`. Never ask for these four
+in auto mode or for a tier with `enabled: false`, for `patterns` where the tier has no
+pattern library (`patterns/` is optional, and the generator may not invent pattern
+ids), or for the last three on another framework (std-generator: scenario gate,
+Ginkgo-only sections).
 
 **CRITICAL:** any required field missing; `test_id` not in the expected format.
 **MAJOR:** duplicate `scenario_id`/`test_id`; `tier` not matching any project tier.
@@ -256,7 +262,8 @@ steps. **Ginkgo tiers:** `variables.closure_scope` includes the required variabl
 
 **Per-tier framework checks** — match each scenario's `tier` to its tier config's
 `language`/`framework`; do NOT assume which tier uses which language — read the project's
-`tier*.yaml`.
+`tier*.yaml`. A tier with `enabled: false` has no framework checks, Ginkgo ones
+included: its scenarios carry none of these sections (2b).
 
 *Go (tier config `language: "go"`):* `test_structure.context.decorators` includes Ordered
 (if `ginkgo-v2`); code templates use `=` not `:=` for closure variables; `Expect(err)` →
@@ -277,6 +284,11 @@ forbid. **MINOR:** `:=` for a Go closure variable (should be `=`).
 ---
 
 ### Dimension 3: Pattern Matching Correctness
+
+Applies to the scenarios that 2b requires `patterns` for. Any other scenario (auto
+mode, a tier with `enabled: false`, a tier with no pattern library) is not reviewed
+here: its row in the report's table reads `n/a` with the reason, and having no
+`patterns` is never a finding.
 
 #### 3a. Primary Pattern
 
@@ -303,8 +315,8 @@ decorator (should always be present).
 
 #### 3d. Pattern Library Validation
 
-If `{project_context.config_dir}/patterns/tier1_patterns.yaml` exists, every `pattern_id`
-in test_steps must reference a real pattern.
+Every `pattern_id` in test_steps must reference a real pattern of its scenario's tier
+library (`{project_context.config_dir}/patterns/tier{N}_patterns.yaml`).
 **MAJOR:** pattern_id not in the library. **MINOR:** code template diverges significantly
 from the library template.
 
@@ -521,9 +533,9 @@ Markdown with these sections, in order:
    STD scenarios.
 5. `## Findings by Dimension` — one subsection each for Dimensions 1, 2, 3, 4, 4.5, 5,
    6. Dim 3: per-scenario table `Scenario | Primary Pattern | Helpers | Decorators |
-   Status (PASS/WARN/FAIL)`. Dim 4: per-scenario table `Scenario | Setup | Execution |
-   Cleanup | Assertions | Status`. Dim 5: findings per stub file, split Go/Python.
-   Others: findings prose.
+   Status (PASS/WARN/FAIL, or n/a where Dimension 3 does not apply)`. Dim 4:
+   per-scenario table `Scenario | Setup | Execution | Cleanup | Assertions | Status`.
+   Dim 5: findings per stub file, split Go/Python. Others: findings prose.
 6. `## Recommendations` — numbered, severity-ordered, each prefixed
    **[CRITICAL]**/**[MAJOR]**/**[MINOR]**.
 7. `## Confidence Notes` — factor table (STD YAML parseable; STP available; Go stubs
@@ -603,7 +615,8 @@ project-specific `review_rules.yaml` or enabling `repo_files_fetch`."
 - **STD YAML invalid:** CRITICAL finding; attempt partial review of what parses.
 - **STP not found:** skip Dimension 1 (traceability); confidence LOW; note in report.
 - **Stub files not found:** skip Dimension 5 (PSE quality); note in report.
-- **Pattern library not found:** skip 3d; note in report.
+- **No pattern library for a tier:** Dimension 3 does not apply to that tier's
+  scenarios (2b); note in report.
 - **project_context unavailable:** skip pattern library and import checks; note in report.
 - **review_rules.yaml not found:** general rules only (all dimensions still apply,
   reduced precision); note in Confidence Notes.
