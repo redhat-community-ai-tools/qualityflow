@@ -3,7 +3,7 @@
 # One file per tier your project defines.
 # Required when: feature_toggles.test_strategy == "tier"
 
-enabled: true
+enabled: true                           # false: scenarios keep this tier's label, but get no stubs and no tests
 tier: ""                                # Tier label for routing (e.g., "Tier 1", "Tier 2", "Tier 3")
 display_name: ""                        # Human-readable name (e.g., "Functional", "End-to-End", "Specialized")
 description: ""                         # What this tier covers
@@ -37,7 +37,8 @@ reference_tests: []                     # URLs to example test files
 #   class_prefix: "Test"                 # Python only
 #   assertion_style: "assert"            # "assert", "gomega", "testify"
 
-# Markers (pytest markers, Ginkgo decorators, etc.)
+# Markers: pytest marks every test of this tier carries (Python tiers). A stub
+# lists them under Markers:, the generated test gets @pytest.mark.<name>.
+# Leave out a marker the suite adds by itself (a default tier marker, for example).
 # markers:
-#   - "e2e"
-#   - "slow"
+#   - "tier3"
