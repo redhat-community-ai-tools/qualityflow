@@ -39,6 +39,7 @@ def agent(monkeypatch):
     monkeypatch.setattr(run_agent, "_TOKEN", TOKEN)
     monkeypatch.setattr(run_agent, "_in_use", {})
     monkeypatch.setattr(run_agent, "_CLAIM_WAIT", 0)
+    monkeypatch.setattr(run_agent, "_status_cache", (0.0, None))
     monkeypatch.delenv("QF_RUN_SCRATCH_DIRS", raising=False)
     for var in run_agent._AMBIENT_VARS:  # never the developer's own tokens: not sent, not in a failure's output
         monkeypatch.delenv(var, raising=False)
@@ -63,6 +64,7 @@ def test_without_run_containers_a_run_stays_in_this_process(monkeypatch):
     seen = []
     monkeypatch.setattr(pipeline_runner, "run_phase", lambda *a, **k: seen.append((a, k)) or {"output": "local"})
     assert run_agent.dispatch_phase("m", "PROJ-1", "stp", creds=None) == {"output": "local"}
+    assert run_agent.status() is None
     assert seen == [(("m", "PROJ-1", "stp"), {"creds": None})]
     assert run_agent.agents() == []
 
@@ -203,6 +205,7 @@ def test_a_container_takes_one_run_at_a_time_and_reports_its_live_usage(agent, m
     try:
         assert started.wait(10)
         assert run_agent._ask(agent, "GET", "/status") == {"busy": True}
+        assert run_agent.status() == {"configured": 1, "ready": 1, "busy": 1}
         with pytest.raises(run_agent._Refused, match="409"):
             run_agent._ask(agent, "POST", "/run", {"model": "m", "jira_id": "PROJ-2", "phase": "stp"})
         with pytest.raises(RuntimeError, match="No run container is free"):
