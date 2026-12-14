@@ -229,7 +229,10 @@ listens on localhost. The dashboard hands it a run with the clicking member's cr
 the agent executes the same `pipeline_runner.run_phase` the dashboard would, then kills
 whatever the run left running and empties `/tmp` (which holds `HOME`). Only the dashboard
 can start a run there: it and the agents share `QF_RUN_AGENT_TOKEN`, which the chart
-generates and which never reaches a run.
+generates and which never reaches a run. The token is never sent either. Every container
+in a pod shares localhost, so a run could listen on the port of a run container that is
+down; the agent proves it knows the token before the dashboard sends it anything, and the
+dashboard proves the same with each request.
 
 To turn it on:
 

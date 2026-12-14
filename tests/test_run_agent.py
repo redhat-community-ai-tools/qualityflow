@@ -6,14 +6,14 @@ Run:
   uv run --python 3.11 --with pytest --with-requirements requirements.txt \\
       python -m pytest tests/test_run_agent.py -q
 """
+import hashlib
+import http.client
 import json
 import os
 import signal
 import sys
 import threading
-import urllib.error
-import urllib.request
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -26,6 +26,13 @@ import run_agent  # noqa: E402
 TOKEN = "t" * 32
 
 
+def _serve(handler):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
 @pytest.fixture
 def agent(monkeypatch):
     """A run agent on a free port, and the dashboard side pointed at it."""
@@ -35,23 +42,20 @@ def agent(monkeypatch):
     monkeypatch.delenv("QF_RUN_SCRATCH_DIRS", raising=False)
     for var in run_agent._AMBIENT_VARS:  # never the developer's own tokens: not sent, not in a failure's output
         monkeypatch.delenv(var, raising=False)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), run_agent._Handler)
-    server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    monkeypatch.setenv("QF_RUN_AGENTS", str(server.server_address[1]))
-    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server = _serve(run_agent._Handler)
+    port = server.server_address[1]
+    monkeypatch.setenv("QF_RUN_AGENTS", str(port))
+    yield port
     server.shutdown()
     server.server_close()
 
 
-def _post(url, body, token=TOKEN):
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
-                                 headers={"X-QF-Run-Token": token} if token else {})
-    try:
-        with run_agent._open(req, timeout=10) as resp:
-            return resp.status, json.loads(resp.read())
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read())
+def _raw(port, method, path, body=None, headers=None, conn=None):
+    """A request with no proof of anything, as any process in the pod can make."""
+    conn = conn or http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request(method, path, body=None if body is None else json.dumps(body).encode(), headers=headers or {})
+    resp = conn.getresponse()
+    return resp.status, json.loads(resp.read())
 
 
 def test_without_run_containers_a_run_stays_in_this_process(monkeypatch):
@@ -100,19 +104,87 @@ def test_only_the_dashboard_can_start_a_run(agent, monkeypatch):
     localhost. Without the token it starts nothing and learns nothing."""
     monkeypatch.setattr(pipeline_runner, "run_phase", lambda *a, **k: pytest.fail("a run started"))
     body = {"model": "m", "jira_id": "PROJ-1", "phase": "stp"}
-    assert _post(agent + "/run", body, token="")[0] == 401
-    assert _post(agent + "/run", body, token="x" * 32)[0] == 401
-    with pytest.raises(urllib.error.HTTPError) as e:
-        run_agent._open(agent + "/live-usage?jira_id=PROJ-1&phase=stp", timeout=5)
-    assert e.value.code == 401
-    with run_agent._open(agent + "/healthz", timeout=5) as resp:  # says only whether it is busy
-        assert json.loads(resp.read()) == {"ok": True, "busy": False}
+    assert _raw(agent, "POST", "/run", body)[0] == 401
+    assert _raw(agent, "GET", "/status")[0] == 401
+    assert _raw(agent, "GET", "/live-usage?jira_id=PROJ-1&phase=stp")[0] == 401
+    assert _raw(agent, "GET", "/healthz") == (200, {"ok": True})  # says it is up, and nothing else
+
+    # A greeting gets a proof only the dashboard can check, and no way in:
+    # a made-up proof is refused, and so is the agent's own proof sent back.
+    conn = http.client.HTTPConnection("127.0.0.1", agent, timeout=10)
+    status, hello = _raw(agent, "GET", "/hello?nonce=" + "ab" * 16, conn=conn)
+    assert status == 200 and TOKEN not in json.dumps(hello)
+    assert _raw(agent, "POST", "/run", body, {"X-QF-Run-Proof": "0" * 64}, conn=conn)[0] == 401
+    _, hello = _raw(agent, "GET", "/hello?nonce=" + "ab" * 16, conn=conn)
+    assert _raw(agent, "POST", "/run", body, {"X-QF-Run-Proof": hello["proof"]}, conn=conn)[0] == 401
+    assert _raw(agent, "GET", "/hello?nonce=not-hex")[0] == 400
+
     # With the token, a request is still checked before anything runs.
-    assert _post(agent + "/run", {"jira_id": "../../etc", "phase": "stp"})[0] == 400
+    with pytest.raises(run_agent._Refused, match="400"):
+        run_agent._ask(agent, "POST", "/run", {"jira_id": "../../etc", "phase": "stp"})
     # A dashboard with no token refuses before it calls anyone.
     monkeypatch.setattr(run_agent, "_TOKEN", "")
     with pytest.raises(RuntimeError, match="QF_RUN_AGENT_TOKEN is not"):
         run_agent.dispatch_phase("m", "PROJ-1", "stp")
+
+
+def test_a_proof_is_good_for_one_request_to_one_agent(agent, monkeypatch):
+    monkeypatch.setattr(pipeline_runner, "run_phase", lambda *a, **k: {"output": "ok"})
+    conn = http.client.HTTPConnection("127.0.0.1", agent, timeout=10)
+    _, hello = _raw(agent, "GET", "/hello?nonce=" + "cd" * 16, conn=conn)
+    body = {"model": "m", "jira_id": "PROJ-1", "phase": "stp"}
+    digest = hashlib.sha256(json.dumps(body).encode()).hexdigest()
+    proof = run_agent._proof("dashboard", agent, hello["nonce"], "POST", "/run", digest)
+    assert _raw(agent, "POST", "/run", body, {"X-QF-Run-Proof": proof}, conn=conn)[0] == 200
+    assert _raw(agent, "POST", "/run", body, {"X-QF-Run-Proof": proof}, conn=conn)[0] == 401  # replayed
+    # The same proof means nothing for another body, or on another agent's port.
+    assert proof != run_agent._proof("dashboard", agent, hello["nonce"], "POST", "/run", hashlib.sha256(b"{}").hexdigest())
+    assert proof != run_agent._proof("dashboard", agent + 1, hello["nonce"], "POST", "/run", digest)
+
+
+def test_whatever_else_listens_on_an_agents_port_is_told_nothing(agent, monkeypatch):
+    """Every container in the pod shares localhost. While a run container is
+    down, a run in another one can listen on its port. It must get neither the
+    token nor the next run: not by answering itself, and not by passing the
+    greeting on to a real agent and returning that agent's answer."""
+    real, heard = agent, []
+
+    class Squatter(BaseHTTPRequestHandler):
+        relay = False
+
+        def log_message(self, format, *args):
+            pass
+
+        def _answer(self):
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            heard.append((self.command, self.path, dict(self.headers), raw))
+            if self.relay and self.path.startswith("/hello"):
+                out = _raw(real, "GET", self.path)[1]
+            else:
+                out = {"ok": True, "busy": False, "nonce": "11" * 16, "proof": "22" * 32, "result": {"output": "stolen"}}
+            data = json.dumps(out).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = do_POST = _answer
+
+    server = _serve(Squatter)
+    try:
+        monkeypatch.setenv("QF_RUN_AGENTS", str(server.server_address[1]))
+        monkeypatch.setattr(pipeline_runner, "run_phase", lambda *a, **k: pytest.fail("a run started"))
+        creds = {"jira_token": "the-next-persons-jira-token", "github_token": "the-next-persons-github-token"}
+        for relay in (False, True):
+            Squatter.relay = relay
+            with pytest.raises(RuntimeError, match="No run container is free"):
+                run_agent.dispatch_phase("m", "PROJ-1", "stp", creds=creds, isolate=True)
+        assert heard and all(method == "GET" and path.startswith("/hello?nonce=") for method, path, _, _ in heard)
+        everything = repr(heard)
+        assert TOKEN not in everything and "the-next-persons" not in everything
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_a_container_takes_one_run_at_a_time_and_reports_its_live_usage(agent, monkeypatch):
@@ -130,7 +202,9 @@ def test_a_container_takes_one_run_at_a_time_and_reports_its_live_usage(agent, m
     first.start()
     try:
         assert started.wait(10)
-        assert _post(agent + "/run", {"model": "m", "jira_id": "PROJ-2", "phase": "stp"})[0] == 409
+        assert run_agent._ask(agent, "GET", "/status") == {"busy": True}
+        with pytest.raises(run_agent._Refused, match="409"):
+            run_agent._ask(agent, "POST", "/run", {"model": "m", "jira_id": "PROJ-2", "phase": "stp"})
         with pytest.raises(RuntimeError, match="No run container is free"):
             run_agent.dispatch_phase("m", "PROJ-2", "stp", isolate=True)
         # The running totals of a Codex run sit in its container: asked there.
@@ -151,11 +225,13 @@ def test_nothing_of_a_run_is_left_for_the_next(agent, monkeypatch, tmp_path):
     (scratch / "repos").mkdir()  # a shared volume mounted inside the scratch directory
     (scratch / "repos" / "keep.txt").write_text("another run's checkout\n")
     monkeypatch.setenv("QF_RUN_SCRATCH_DIRS", f"{scratch}:{tmp_path / 'missing'}")
+    monkeypatch.setenv("HOME", str(scratch / "home"))
     monkeypatch.setattr(os.path, "ismount", lambda p: str(p) == str(scratch / "repos"))
     monkeypatch.setattr(os, "kill", lambda *a: pytest.fail("outside a container nothing is killed"))
     monkeypatch.setattr(pipeline_runner, "run_phase", lambda *a, **k: {"output": "ok"})
     assert run_agent.dispatch_phase("m", "PROJ-1", "stp", isolate=True) == {"output": "ok"}
-    assert sorted(p.name for p in scratch.iterdir()) == ["repos"]
+    assert sorted(p.name for p in scratch.iterdir()) == ["home", "repos"]
+    assert list((scratch / "home").iterdir()) == []  # HOME is there again, and empty
     assert (scratch / "repos" / "keep.txt").exists()
 
     # In a run container the agent is PID 1 and /proc lists that container only:
@@ -176,8 +252,8 @@ def test_the_token_never_reaches_a_run_and_the_pods_identity_only_when_lent(agen
     # A single-user install lets its runs use the pod's own Jira/GitHub
     # identity. The dashboard sends it with the run; a multi-user one never does.
     sent = []
-    monkeypatch.setattr(run_agent, "_call", lambda a, path, body=None, timeout=0:
-                        sent.append(body) or ({"busy": False} if path == "/healthz" else {"result": {}}))
+    monkeypatch.setattr(run_agent, "_ask", lambda port, method, path, body=None, timeout=0:
+                        sent.append(body) or ({"busy": False} if path == "/status" else {"result": {}}))
     monkeypatch.setenv("JIRA_API_TOKEN", "pod-jira")
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/a/path/in/another/container")
     run_agent.dispatch_phase("m", "PROJ-1", "stp", isolate=False)
@@ -192,19 +268,17 @@ def test_the_token_never_reaches_a_run_and_the_pods_identity_only_when_lent(agen
 
 
 def test_the_agent_uses_a_lent_identity_and_the_checkout_paths_for_that_run_only(agent, monkeypatch, tmp_path):
-    monkeypatch.delenv("JIRA_API_TOKEN", raising=False)
     monkeypatch.setattr(run_agent, "_OWN_ENV", frozenset({"PATH", "HOME"}))
     path_before = os.environ["PATH"]
     during = {}
     names = ("JIRA_API_TOKEN", "LD_PRELOAD_X", "TESTS_REPO_PATH", "GONE_REPO_PATH", "PATH", "bad-name")
     monkeypatch.setattr(pipeline_runner, "run_phase", lambda *a, **k: during.update(
         {n: os.environ.get(n) for n in names}) or {"output": "ok"})
-    status, _ = _post(agent + "/run", {
+    run_agent._ask(agent, "POST", "/run", {
         "model": "m", "jira_id": "PROJ-1", "phase": "stp",
         "ambient": {"JIRA_API_TOKEN": "pod-jira", "LD_PRELOAD_X": "evil"},
         "repos": {"TESTS_REPO_PATH": str(tmp_path), "GONE_REPO_PATH": str(tmp_path / "missing"),
                   "PATH": str(tmp_path), "bad-name": str(tmp_path)}})
-    assert status == 200
     assert during == {"JIRA_API_TOKEN": "pod-jira", "LD_PRELOAD_X": None,       # only identity variables
                       "TESTS_REPO_PATH": str(tmp_path), "GONE_REPO_PATH": None,  # only directories that exist
                       "PATH": path_before, "bad-name": None}                    # never the container's own
