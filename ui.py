@@ -8280,14 +8280,94 @@ def _stp_naming(jira_id: str, text: str) -> tuple[str, str]:
     """(file name, PR title) for an STP pushed to a design-docs repo, after its
     feature, as teams name their own: "online-vm-snapshots.md" and "STP: Online
     VM snapshots (PROJ-1)". The Jira ID when the STP names no feature."""
-    m = _STP_FEATURE.search(text or "")
-    feature = m.group(1).strip().strip("*").strip() if m else ""
-    if feature.startswith(("[", "{")):  # the template's placeholder, never filled in
-        feature = ""
+    feature = _stp_feature(text)
     slug = re.sub(r"[^a-z0-9]+", "-", feature.lower()).strip("-")
     if len(slug) > 60:  # cut at a word boundary, never mid-word
         slug = slug[:61].rsplit("-", 1)[0] if "-" in slug[:61] else slug[:60]
     return (f"{slug}.md" if slug else f"{jira_id}.md"), (f"STP: {feature} ({jira_id})" if feature else f"STP: {jira_id}")
+
+
+def _stp_feature(text: str) -> str:
+    m = _STP_FEATURE.search(text or "")
+    feature = m.group(1).strip().strip("*").strip() if m else ""
+    return "" if feature.startswith(("[", "{")) else feature  # the template's placeholder, never filled in
+
+
+# What an STP states about itself, for the description of the PR that adds it.
+_STP_META_RE = re.compile(r"^-[ \t]*\*\*([^*]+?):\*\*[ \t]*(\S.*)?$", re.M)   # "- **Enhancement(s):** <links>"
+_STP_PHASE_RE = re.compile(r"^[ \t]+-[ \t]*([A-Za-z][A-Za-z ]*?):[ \t]*(\S.*)$")  # "  - GA: 5.0", under Feature Maturity
+_STP_GOAL_RE = re.compile(r"^[ \t]*-[ \t]*\**\[(P\d)\]", re.M)                # "- **[P0]** a testing goal"
+_STP_SCENARIO_RE = re.compile(r"^[ \t]*-[ \t]*\*Test Scenario:\*(.*)$", re.M)  # its "[Tier 1]" / "[e2e]" label follows
+
+
+def _counted(kinds: list[str], noun: str) -> str:
+    """"8 testing goals (4 P0, 3 P1, 1 P2)"; "" when there are none."""
+    if not kinds:
+        return ""
+    by_kind = collections.Counter(k for k in kinds if k)
+    detail = ", ".join(f"{n} {k}" for k, n in sorted(by_kind.items()))
+    return f"{len(kinds)} {noun}{'' if len(kinds) == 1 else 's'}" + (f" ({detail})" if detail else "")
+
+
+def _stp_pr_text(jira_id: str, jira_url: str, text: str, path: str) -> tuple[str, list[tuple[str, str, str]]]:
+    """(what the PR does, fields for the repo's PR template) for the PR that
+    adds an STP. Every figure is counted from the document; nothing in it is a
+    summary a model wrote."""
+    body = re.sub(r"<!--.*?-->", "", text or "", flags=re.S)
+    meta = {m.group(1).strip().lower(): (m.group(2) or "").strip() for m in _STP_META_RE.finditer(body)}
+    lines = body.splitlines()
+
+    phases: list[str] = []  # "- **Feature Maturity:**" then one indented line per phase
+    start = next((i for i, ln in enumerate(lines) if re.match(r"-[ \t]*\*\*Feature Maturity:\*\*", ln)), None)
+    for ln in lines[start + 1:] if start is not None else []:
+        m = _STP_PHASE_RE.match(ln)
+        if not m and ln.strip():
+            break
+        if m and not re.match(r"(?i)n/?a\b|none\b|\[", m.group(2)):
+            phases.append(f"{m.group(1).strip()} {m.group(2).strip()}")
+
+    reqs, ts_map = _parse_stp_requirements(body, jira_id)
+    scenarios = [next((lab for lab in re.findall(r"\[([^\]]+)\]", m.group(1)) if not re.match(r"P\d", lab)), "")
+                 for m in _STP_SCENARIO_RE.finditer(body)]
+    if not scenarios:  # the older "- **TS-01: title** [e2e, P1]" form
+        scenarios = [next((lab for lab in ts["labels"] if not re.match(r"P\d", lab)), "") for ts in ts_map.values()]
+
+    feature = _stp_feature(body)
+    ticket = f"[{jira_id}]({jira_url}/browse/{jira_id})" if jira_url else jira_id
+    what = [f"Adds the Software Test Plan for {f'**{feature}** ({ticket})' if feature else ticket}: `{path}`.", ""]
+    if phases:
+        what.append("- Feature maturity: " + ", ".join(phases))
+    if goals := _counted(_STP_GOAL_RE.findall(body), "testing goal"):
+        what.append(f"- {goals}")
+    if found := _counted(scenarios, "test scenario"):
+        traced = ", ".join(reqs[:8]) + (f" and {len(reqs) - 8} more" if len(reqs) > 8 else "")
+        what.append(f"- {found}" + (f", traced to {traced}" if traced else ""))
+
+    enhancement = next((v for k, v in meta.items() if "enhancement" in k), "")
+    if enhancement.startswith("[") and "](" not in enhancement:  # the template's placeholder
+        enhancement = ""
+    return "\n".join(what).rstrip(), [("Enhancement", r"vep|kep|enhancement|proposal|design", enhancement)]
+
+
+def _files_pr_text(jira_id: str, jira_url: str, files: list[dict], tests: bool, plan_url: str = "") -> str:
+    """What a PR of generated tests (or, for a project with no design-docs
+    repo, of all a ticket's outputs) does."""
+    ticket = f"[{jira_id}]({jira_url}/browse/{jira_id})" if jira_url else jira_id
+    what = [f"Adds {'the generated tests' if tests else 'the QualityFlow outputs'} for {ticket}:", ""]
+    what += [f"- `{f['path']}`" for f in files]
+    if plan_url:
+        what += ["", f"The plan they implement: {plan_url}"]
+    if tests:  # pushed only once codegen's `verification` passed
+        what += ["", "The tests were collected (pytest) or compiled (Go) in a checkout of this repo. None was run."]
+    return "\n".join(what)
+
+
+def _pr_template(repo: str, token: str) -> str | None:
+    """The repo's own pull request template, if it keeps one where GitHub looks.
+    ponytail: one template file only; a PULL_REQUEST_TEMPLATE/ directory or an
+    org-wide default gets the plain description."""
+    org, _, name = repo.partition("/")
+    return next((t for p in qf_pr.PR_TEMPLATE_PATHS if (t := _github_get_file_content(org, name, p, token))), None)
 
 
 @app.get("/api/pipelines/{jira_id}/push-pr/folders")
@@ -8638,18 +8718,24 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
             head_ref = f"{push_user}:{branch_name}" if is_fork else branch_name
             return _github_create_pr(upstream_repo, head_ref, base_branch, pr_title, pr_body, token)
 
+        # The description a new PR opens with: the repo's own PR template,
+        # filled in. GitHub keeps an open PR's description, which people edit.
+        jira_url = _jira_base_url(project_id)
+
+        def _describe(repo: str, what: str, notes: str, fields=None) -> str:
+            return qf_pr.pr_description(_pr_template(repo, token), what, notes, fields)
+
         # --- Push to primary repo (Go tests + docs) ---
         if all_files:
             title = docs_title if tests_target else f"[QualityFlow] Test artifacts for {jira_id}"
-            pr_body = (
-                f"## QualityFlow Pipeline Outputs\n\n"
-                f"**Ticket:** [{jira_id}]({_jira_base_url(project_id)}/browse/{jira_id})\n"
-                f"**Project:** {project_id}\n"
-                f"**Files:** {len(all_files)}\n\n"
-                f"### Files\n"
-                + "\n".join(f"- `{f['path']}`" for f in all_files)
-                + "\n\n---\n*Auto-generated by QualityFlow*"
-            )
+            if tests_target:  # the STP alone, to the design-docs repo
+                what, fields = _stp_pr_text(jira_id, jira_url, all_files[0]["content"], all_files[0]["path"])
+                pr_body = _describe(owner_repo, what, f"Drafted with QualityFlow from {jira_id} and the issues "
+                                                      "and pull requests it links.", fields)
+            else:
+                has_tests = any(f in all_files for f in file_groups["primary"] + file_groups["tier2"])
+                pr_body = _describe(owner_repo, _files_pr_text(jira_id, jira_url, all_files, has_tests),
+                                    f"Generated with QualityFlow for {jira_id}.")
             pr_result = _push_and_pr(owner_repo, base_branch, all_files, title, pr_body)
 
         # --- Push tier2 files to tier2 repo (if separate) ---
@@ -8658,13 +8744,12 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
             tier2_base = tier2_target.get("default_branch", "main")
 
             title = f"[QualityFlow] {'Tests' if tests_target else 'Tier 2 tests'} for {jira_id}"
-            pr_body = (
-                f"## QualityFlow Tier 2 Tests\n\n"
-                f"**Ticket:** [{jira_id}]({_jira_base_url(project_id)}/browse/{jira_id})\n"
-                f"**Files:** {len(file_groups['tier2'])}\n\n"
-                + "\n".join(f"- `{f['path']}`" for f in file_groups["tier2"])
-                + "\n\n---\n*Auto-generated by QualityFlow*"
-            )
+            pr_body = _describe(
+                tier2_repo,
+                _files_pr_text(jira_id, jira_url, file_groups["tier2"], True,
+                               plan_url=pr_result.get("url", "") if tests_target else ""),
+                f"Generated with QualityFlow from the test description for {jira_id}. Review them as new code: "
+                "collection is the only check they have passed.")
             tier2_pr_info = _push_and_pr(tier2_repo, tier2_base, file_groups["tier2"], title, pr_body)
 
         # Save PR info

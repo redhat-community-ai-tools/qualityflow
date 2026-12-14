@@ -65,11 +65,35 @@ dashboard writes: `url`, `number`, `target_repo`, `branch`, `stp_folder`,
    files, commit `QualityFlow: update for {JIRA_ID}`, push (no force).
 2. **No PR, or it was closed:** branch from `default_branch`, write the
    files, commit `QualityFlow: {STP|tests} for {JIRA_ID}`, push, and
-   `gh pr create` with a body listing the ticket link and the files.
+   `gh pr create` with the description below.
 3. **Merged:** stop — the document now lives in its repo; change it there.
 
 Record the result in `pr_info.yaml`, with `pushed_blobs` set to each file's
 `git hash-object` value, so the next update can detect edits on the PR.
+
+### A new PR's description
+
+Use the repo's own pull request template when it keeps one
+(`.github/PULL_REQUEST_TEMPLATE.md` or `.github/pull_request_template.md`,
+else the same names at the repo root or under `docs/`), as the dashboard does
+(`qf_pr.pr_description`):
+
+- **Its "what this PR does" (or Description / Summary) heading:** one sentence
+  naming the feature, the ticket (linked) and the file, then what the STP
+  states, counted from the document: feature maturity, testing goals by
+  priority, test scenarios by tier and the requirements they trace to. For the
+  tests PR: the files, the STP's PR, and that the tests were collected or
+  compiled in a checkout of the repo and none was run.
+- **Its enhancement field** (a `**VEP issue**:` or similar labelled line):
+  the STP's `Enhancement(s)` value.
+- **Its notes-for-the-reviewer heading:** that the document was drafted with
+  QualityFlow from the ticket.
+- **Everything else stays as the template has it,** for the person to fill:
+  an "issue this PR fixes", or a ticket field that closes the ticket on merge,
+  is theirs to decide.
+
+With no template, the same content goes under `## What this PR does` and
+`## Notes for the reviewer`. An open PR keeps the description it has.
 
 ## Output
 
