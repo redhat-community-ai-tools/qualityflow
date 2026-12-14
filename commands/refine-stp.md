@@ -292,9 +292,11 @@ touched — Steps 4.3 and 4.4.5 revert by group, and the log reports by group.
 **Dimension 3 (Scenario Quality):**
 
 - Rewrite vague scenarios to be specific and action-oriented
-- Ensure each scenario starts with an action verb
-- Keep descriptions to 5-10 words
-- Remove test steps or implementation details from scenario descriptions
+- Ensure each scenario is one sentence: the action and the observable result
+  that passes it, in the form the team's template shows when it shows one
+  (scenario-builder "Scenario Description Rules")
+- Remove step lists, commands and implementation details from scenario
+  descriptions; never cut the pass criterion to make a scenario shorter
 
 **Dimension 4 (Risk & Limitation Accuracy):**
 

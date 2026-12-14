@@ -46,6 +46,14 @@ primary_repo:
 #     path: "docs/STD_GUIDE.md"
 #     fallback: null
 #     description: "How test descriptions and stub docstrings are written"
+#   # Any other name, marked applies_to: [stp], is extra guidance the STP
+#   # generator and reviewer apply as the team's own rules.
+#   maturity_guide:
+#     repo: "design_docs_repo"
+#     path: "docs/testing-maturity-guide.md"
+#     fallback: null
+#     applies_to: [stp]
+#     description: "What an STP must cover at each maturity phase"
 
 pr_url_patterns:
   - "https://github.com/{org}/{repo}/pull/{number}"

@@ -554,6 +554,26 @@ repo_files:
   std_format:   { repo: "primary_repo", path: "docs/STD_GUIDE.md", fallback: null }  # STD skills
 ```
 
+The STP generator writes to `stp_guide`, `stp_review_rules` and `testing_tiers`
+as well as the template: where one of them conflicts with QualityFlow's own
+wording rules, the team's file wins.
+
+A team with more guidance than these names cover lists it under any other
+name, marked `applies_to: [stp]`. The STP generator and the STP reviewer then
+apply it as the team's own rules, and its `description` tells them what it
+covers. An entry with no `applies_to` and a name no skill reads is fetched and
+not used.
+
+```yaml
+repo_files:
+  maturity_guide:
+    repo: "design_docs_repo"
+    path: "docs/testing-maturity-guide.md"
+    fallback: null
+    applies_to: [stp]                  # the only document read this way today
+    description: "What an STP must cover at each maturity phase"
+```
+
 ### components.yaml
 
 Maps source code components to package paths and features. Used by the
@@ -698,7 +718,7 @@ can override them too, except that it can only turn `pii_sanitization`,
 | `std_review` | `true` | `true`: Enable `/review-std`, and `/std-builder` auto-chains review + refinement after generating the STD. `false`: Block `/review-std` and skip the auto-chain |
 | `lsp_analysis` | `true` | `true`: Run regression-analyzer in STP pipeline, run lsp-tracer/feature-finder in code generation. `false`: Skip LSP-based analysis |
 | `pii_sanitization` | `true` | `true`: Run pii-sanitizer in document-formatter. `false`: Skip PII sanitization |
-| `repo_files_fetch` | `true` | `true`: project-resolver fetches the `repo_files` declared in `repositories.yaml` into `repo_rules`. `false`: Skip that step — `repo_rules` stays empty and the STP/STD reviewers fall back to generic default rules (lower review confidence) |
+| `repo_files_fetch` | `true` | `true`: project-resolver fetches the `repo_files` declared in `repositories.yaml` into `repo_rules`. `false`: Skip that step — `repo_rules` stays empty: the STP generator writes to QualityFlow's default wording rules instead of the team's own, and the STP/STD reviewers fall back to generic default rules (lower review confidence) |
 | `polarion_lint` | `false` | `true`: Every Python stub's `def test_*` line ends with `# noqa: PID001`, and the STD review checks it (`validate_std.py --polarion-lint`). For a tests repo that runs the RedHatQE flake8 PolarionIds plugin (`enable-extensions = PID` in `.flake8`), which reports PID001 on any test without `@pytest.mark.polarion("PROJ-<n>")`, `__test__ = False` stubs included. `false`: No noqa |
 | `pr_autofix` | `false` | `true`: `uv run pipeline_runner.py review-loop` may act on this team's QualityFlow PRs, but only on a PR a person labelled `qf-autofix`: it queues the review comments its owner, members and collaborators left since the last pull as reviewer notes, runs `/refine-stp --address-findings`, commits the changed documents on the same PR branch (never a force push) and posts one summary comment. `false`: The loop skips the team's PRs; comments are handled by hand (Pull PR comments + Request changes on the dashboard, or `/fix-pr`) |
 
