@@ -21,28 +21,32 @@ takes a volume per run (a Job per run).
 
 Stdlib only. QF_RUN_AGENT_TOKEN lets the dashboard, and nothing else in the
 pod, start a run: both sides read it once at import, and it never reaches a
-run's environment (pipeline_runner._SERVER_SECRET_VARS).
+run's environment (pipeline_runner._SERVER_SECRET_VARS). It is never sent
+either. Every container in a pod shares localhost, so a run could listen on
+the port of a run container that is down: each side proves it knows the token
+(_proof) before the other says anything worth hearing.
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import sys
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pipeline_runner
 
 _TOKEN = os.environ.get("QF_RUN_AGENT_TOKEN", "")
-_HEADER = "X-QF-Run-Token"
+_HEADER = "X-QF-Run-Proof"
 _RUN_ARGS = ("model", "jira_id", "phase", "creds", "runtime", "isolate", "rereview", "generate")
 _JIRA_ID_RE = re.compile(r"[A-Z][A-Z0-9]*-\d+")
 # The pod's own Jira/GitHub/model identity, which a single-user install lets
@@ -50,6 +54,14 @@ _JIRA_ID_RE = re.compile(r"[A-Z][A-Z0-9]*-\d+")
 _AMBIENT_VARS = tuple(v for v in pipeline_runner._IDENTITY_VARS if v != "GOOGLE_APPLICATION_CREDENTIALS")
 _OWN_ENV = frozenset(os.environ)  # what this process was started with: a run request never overrides it
 _ENV_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]*")
+
+
+def _proof(who: str, port: int, *parts: str) -> str:
+    """That the speaker knows the token, without sending it: an HMAC over who
+    speaks ("agent" or "dashboard"), the agent's port and the rest. The port
+    is in it so an answer one agent gave cannot be passed off as another's,
+    and the nonces so no proof serves twice."""
+    return hmac.new(_TOKEN.encode(), "|".join((who, str(port)) + parts).encode(), hashlib.sha256).hexdigest()
 
 
 def repo_env() -> dict:
@@ -62,40 +74,59 @@ def repo_env() -> dict:
 
 # --- the dashboard's side ----------------------------------------------------
 
-_in_use: dict[str, str] = {}  # agent url -> the "JIRA-1/phase" it is running
+_in_use: dict[int, str] = {}  # agent port -> the "JIRA-1/phase" it is running
 _lock = threading.Lock()
 _CLAIM_WAIT = 60  # seconds to wait for a free agent that answers
-_open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open  # localhost: never through a proxy
 
 
-def agents() -> list[str]:
-    """The run agents' addresses, from QF_RUN_AGENTS: ports ("8441,8442") or
-    URLs. Empty means runs stay in this process."""
-    items = (i.strip() for i in os.environ.get("QF_RUN_AGENTS", "").split(","))
-    return [i if "://" in i else f"http://127.0.0.1:{i}" for i in items if i]
+class _Refused(RuntimeError):
+    """The agent answered, and the answer was no."""
 
 
-def _call(agent: str, path: str, body=None, timeout: float = 10):
-    req = urllib.request.Request(
-        agent + path, data=None if body is None else json.dumps(body).encode(),
-        headers={_HEADER: _TOKEN, "Content-Type": "application/json"},
-        method="GET" if body is None else "POST")
-    with _open(req, timeout=timeout) as resp:
-        return json.loads(resp.read())
+def agents() -> list[int]:
+    """The run agents' localhost ports, from QF_RUN_AGENTS ("8441,8442").
+    Empty means runs stay in this process."""
+    return [int(i) for i in os.environ.get("QF_RUN_AGENTS", "").split(",") if i.strip().isdigit()]
 
 
-def _claim(key: str) -> str:
-    """A free agent that answers, marked as this run's."""
+def _ask(port: int, method: str, path: str, body=None, timeout: float = 10):
+    """One request to the agent on `port`, on one connection: first it proves
+    it is the agent, and only then is anything sent to it. Whatever else
+    listens on that port gets a random number and nothing more."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        mine = secrets.token_hex(16)
+        conn.request("GET", "/hello?nonce=" + mine)
+        hello = json.loads(conn.getresponse().read())
+        theirs = str(hello.get("nonce") or "") if isinstance(hello, dict) else ""
+        if not theirs or not hmac.compare_digest(str(hello.get("proof") or ""), _proof("agent", port, mine, theirs)):
+            raise ConnectionError(f"what answers on port {port} is not the run agent")
+        data = b"" if body is None else json.dumps(body).encode()
+        conn.sock.settimeout(timeout)
+        conn.request(method, path, body=data, headers={
+            _HEADER: _proof("dashboard", port, theirs, method, path, hashlib.sha256(data).hexdigest()),
+            "Content-Type": "application/json"})
+        resp = conn.getresponse()
+        payload = json.loads(resp.read())
+        if resp.status != 200:
+            raise _Refused(f"HTTP {resp.status}")
+        return payload
+    finally:
+        conn.close()
+
+
+def _claim(key: str) -> int:
+    """A free agent that proves itself, marked as this run's."""
     deadline = time.monotonic() + _CLAIM_WAIT
     while True:
         with _lock:
             free = [a for a in agents() if a not in _in_use]
         for agent in free:
             try:
-                if _call(agent, "/healthz", timeout=3).get("busy"):
+                if _ask(agent, "GET", "/status", timeout=3).get("busy"):
                     continue
-            except (OSError, ValueError):
-                continue  # not up yet
+            except (OSError, ValueError, RuntimeError):
+                continue  # not up yet, or not the agent
             with _lock:
                 if agent not in _in_use:
                     _in_use[agent] = key
@@ -120,9 +151,9 @@ def dispatch_phase(model, jira_id, phase, **kwargs):
     body["repos"] = repo_env()
     agent = _claim(f"{jira_id}/{phase}")
     try:
-        out = _call(agent, "/run", body, timeout=pipeline_runner._TIMEOUT + 300)
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"The run container refused the run (HTTP {e.code}).")
+        out = _ask(agent, "POST", "/run", body, timeout=pipeline_runner._TIMEOUT + 300)
+    except _Refused as e:
+        raise RuntimeError(f"The run container refused the run ({e}).")
     except (OSError, ValueError) as e:
         raise RuntimeError("The run container stopped before the run finished "
                            f"({type(e).__name__}). What the run wrote so far is kept; run the step again.")
@@ -142,9 +173,9 @@ def live_usage(jira_id, phase, stream_text):
         agent = next((a for a, key in _in_use.items() if key == f"{jira_id}/{phase}"), None)
     if agent:
         try:
-            return _call(agent, "/live-usage?" + urllib.parse.urlencode({"jira_id": jira_id, "phase": phase}),
-                         timeout=5)
-        except (OSError, ValueError):
+            return _ask(agent, "GET", "/live-usage?" + urllib.parse.urlencode({"jira_id": jira_id, "phase": phase}),
+                        timeout=5)
+        except (OSError, ValueError, RuntimeError):
             pass
     return pipeline_runner.live_usage(jira_id, phase, stream_text)
 
@@ -214,6 +245,9 @@ def _make_home() -> None:
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "qf-run-agent"
+    protocol_version = "HTTP/1.1"  # the proof and the request it covers travel on one connection
+    timeout = 60                   # an idle connection is dropped; a run in progress is not idle
+    _nonce = ""                    # this connection's, from /hello; good for one request
 
     def log_message(self, format, *args):  # nothing worth a log line per poll
         pass
@@ -226,8 +260,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _allowed(self) -> bool:
-        if _TOKEN and hmac.compare_digest(self.headers.get(_HEADER, "").encode(), _TOKEN.encode()):
+    def _from_the_dashboard(self, body: bytes = b"") -> bool:
+        nonce, self._nonce = self._nonce, ""
+        expected = _proof("dashboard", self.server.server_address[1], nonce, self.command, self.path,
+                          hashlib.sha256(body).hexdigest())
+        if nonce and hmac.compare_digest(self.headers.get(_HEADER, ""), expected):
             return True
         self._send(401, {"error": "this port takes runs from the dashboard only"})
         return False
@@ -235,11 +272,20 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
         if url.path == "/healthz":
-            return self._send(200, {"ok": True, "busy": _busy.locked()})
-        if url.path != "/live-usage":
+            return self._send(200, {"ok": True})
+        if url.path == "/hello":
+            theirs = (urllib.parse.parse_qs(url.query).get("nonce") or [""])[0]
+            if not re.fullmatch(r"[0-9a-f]{16,64}", theirs):
+                return self._send(400, {"error": "bad nonce"})
+            self._nonce = secrets.token_hex(16)
+            return self._send(200, {"nonce": self._nonce,
+                                    "proof": _proof("agent", self.server.server_address[1], theirs, self._nonce)})
+        if url.path not in ("/status", "/live-usage"):
             return self._send(404, {"error": "not found"})
-        if not self._allowed():
+        if not self._from_the_dashboard():
             return
+        if url.path == "/status":
+            return self._send(200, {"busy": _busy.locked()})
         q = urllib.parse.parse_qs(url.query)
         jira_id, phase = (q.get("jira_id") or [""])[0], (q.get("phase") or [""])[0]
         if not _JIRA_ID_RE.fullmatch(jira_id) or phase not in pipeline_runner._CMD:
@@ -251,12 +297,13 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(200, pipeline_runner.live_usage(jira_id, phase, stream))
 
     def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.path != "/run":
             return self._send(404, {"error": "not found"})
-        if not self._allowed():
+        if not self._from_the_dashboard(raw):
             return
         try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+            body = json.loads(raw)
             if not _JIRA_ID_RE.fullmatch(str(body.get("jira_id") or "")):
                 raise ValueError("bad jira_id")
             ambient = {k: str(v) for k, v in (body.get("ambient") or {}).items() if k in _AMBIENT_VARS}
