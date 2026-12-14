@@ -166,6 +166,30 @@ def dispatch_phase(model, jira_id, phase, **kwargs):
     return out["result"]
 
 
+_status_cache: tuple = (0.0, None)
+
+
+def status():
+    """{"configured", "ready", "busy"} run containers, for the dashboard's
+    status; None on an install without them. "ready" counts the agents that
+    answer and prove themselves. Kept a few seconds: the page asks often."""
+    global _status_cache
+    ports = agents()
+    if not ports:
+        return None
+    if _status_cache[1] and time.monotonic() - _status_cache[0] < 10:
+        return _status_cache[1]
+    ready = busy = 0
+    for port in ports:
+        try:
+            busy += bool(_ask(port, "GET", "/status", timeout=3).get("busy"))
+            ready += 1
+        except (OSError, ValueError, RuntimeError):
+            pass
+    _status_cache = (time.monotonic(), {"configured": len(ports), "ready": ready, "busy": busy})
+    return _status_cache[1]
+
+
 def live_usage(jira_id, phase, stream_text):
     """pipeline_runner.live_usage for a run wherever it is: a Codex run's
     running totals sit in its own container, so its agent is asked for them."""

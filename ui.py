@@ -1969,6 +1969,7 @@ def dashboard_status(request: Request):
         "last_sync": _last_sync,
         "team_repos": _team_repos_status,
         "lsp_warm": _lsp_warm_status,
+        "run_containers": run_agent.status(),  # None: runs execute in this process
         "root": str(ROOT),
         "manager_mode": bool(_get_peers()),
         "sso_enabled": _OIDC_ENABLED,
