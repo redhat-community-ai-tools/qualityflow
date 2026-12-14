@@ -170,7 +170,10 @@ the default for a team that states none.
 
 - One sentence: it starts with the action (Create, Submit, Upgrade) or with
   Verify, and it ends with the observable result
-- As short as stating both allows; never a second sentence
+- As short as stating both allows; never a second sentence (two clauses
+  joined by a semicolon are one)
+- The description carries no tier or type label: that stays in
+  `suggested_tier`, and stp-generator writes it on the scenario line
 - "works", "works correctly", "as expected", "is handled" are not results:
   say what is observed
 - NO step lists and NO preconditions: those belong in the STD
@@ -179,8 +182,9 @@ the default for a team that states none.
 - The result is something the user can observe, in the user's terms
   (stp-generator Rule A), never an internal component's state
 
-The short examples in the tables below name a behaviour to cover. Write each
-scenario out in this form.
+The short examples in the rest of this skill (its tables, its pattern lists and
+its probing examples) name a behaviour to cover. They are not the wording:
+write each scenario out in this form.
 
 ### Positive Scenarios
 
@@ -432,7 +436,7 @@ When generating an NFR-driven scenario, tag it with `nfr_source` metadata so
 downstream tools can trace it back to the NFR claim:
 
 ```yaml
-- description: Verify API rejects malformed resource name
+- description: Create a resource with a malformed name and verify the request is rejected with a validation error and no resource is created
   type: negative
   nfr_source: Security
 ```
