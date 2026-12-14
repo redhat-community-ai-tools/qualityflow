@@ -340,7 +340,8 @@ appropriate edit based on the classification:
   Use the Edit tool for targeted replacement.
 
 - **`add-scenario`:** Identify the requirement, generate scenarios per
-  scenario-builder conventions (action verb, 5-10 words, positive + negative).
+  scenario-builder conventions (one sentence with the action and its observable
+  pass criterion, in the form the document's other scenarios use; positive + negative).
   Insert under the correct requirement in Section III.
 
 - **`restructure` (Rules B, D, E, F, G, H, J):** Compare against template,

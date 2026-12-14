@@ -182,8 +182,8 @@ When `fix_action` is `rewrite-scenario`:
 When `fix_action` is `add-scenario`:
 1. Identify the requirement the comment references
 2. Generate scenarios following scenario-builder rules:
-   - Start with action verb (Verify, Test, Validate, Confirm)
-   - 5-10 words
+   - One sentence: the action and the observable result that passes it
+   - In the form the document's other scenarios and the team's template use
    - Include positive and/or negative as needed
 3. Insert the new scenario under the correct requirement in Section III
 4. Assign tier and priority using tier-classifier conventions

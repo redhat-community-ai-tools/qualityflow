@@ -88,9 +88,12 @@ Check each rule A through Q against the STP, sampling the relevant sections.
 #### Rule A — Abstraction Level
 
 Check every Scope item (II.1), Testing Goal, Section III scenario, and Requirement
-Summary. Litmus test: *"Would this sentence appear in customer-facing release notes?"*
-YES → PASS; NO → flag and suggest a rewrite. Requirement Summaries must use user-story
-format ("As a [role], I want...").
+Summary. Litmus test: *"Would a customer who reads the release notes and the product
+documentation know every term in this sentence, and could they observe what it says?"*
+YES → PASS; NO → flag and suggest a rewrite. The test is about vocabulary, not depth:
+a goal that names its configuration dimensions, or a scenario that states its
+observable pass criterion, is never flagged for being more detailed than a release
+note. Requirement Summaries must use user-story format ("As a [role], I want...").
 
 **Allowlist (never flag):** API, CRD, CustomResource, RBAC, webhook, operator (as
 deployed software), feature gate (as availability control), pod, namespace, node,
@@ -423,12 +426,17 @@ human-review feedback):
 |:----------|:-----|:----|
 | Specificity | "Verify service reachable after config change" | "Verify feature works" |
 | User perspective | "Verify user sees updated resource after edit" | "Verify internal sync succeeds" |
-| Brevity | 5-10 words, single phrase | Multi-sentence |
+| Pass criterion | States the observable result ("... and verify the request is rejected with a validation error") | A topic ("Verify quota validation"), or "works correctly" / "as expected" |
+| Form | One sentence, in the form the team's template shows when it shows one | Several sentences, a step list, commands |
 | Actionability | Clear what to test | Vague/ambiguous |
 | Uniqueness | Distinct behavior per scenario | Duplicates/overlap |
 
 **CRITICAL:** generic scenario ("Verify feature works correctly"). **MAJOR:**
-internal-mechanism language; duplicate scenarios. **MINOR:** >15 words.
+internal-mechanism language; duplicate scenarios; a scenario with no observable pass
+criterion where `stp_review_rules` or the team's template asks for one (**MINOR**
+where neither does). **MINOR:** several sentences, a step list or commands in a
+scenario. Never flag a scenario for its length alone: the team's template examples
+set how long a scenario is.
 
 **Duplicates are judged across the whole section**, per scenario-builder "Goals and
 scenarios are not duplicated": two scenarios with the same setup and action where one's

@@ -40,6 +40,10 @@ requirement:
     executed_in_env: false      # optional, from CoverPort runtime data
 ```
 
+`repo_rules` (optional, passed by stp-generator): the team's STP template and
+review rules (`stp_template`, `stp_review_rules`). When present, they set the
+form of a scenario: see Scenario Description Rules.
+
 ## Output Format
 
 ```yaml
@@ -47,13 +51,13 @@ scenario:
   requirement_id: PROJ-12345
   requirement_summary: Users can reset their password via email
   test_scenarios:
-    - description: Verify password reset email is sent for valid user
+    - description: Request a password reset for a registered address and verify a reset email arrives there
       type: positive
       coverage_targets:          # present only when measured_coverage was supplied
         - file: pkg/auth/reset.go
           lines: "45-47"
           symbol: HandlePasswordReset
-    - description: Verify error for invalid email format
+    - description: Request a password reset with a malformed address and verify the request is refused with an invalid-address error
       type: negative
       coverage_targets:
         - file: pkg/auth/reset.go
@@ -117,7 +121,7 @@ For each generated scenario, attach `coverage_targets[]` naming the exact
 - One scenario should target one coherent branch or behavior, not "all 129
   uncovered lines". Split by function and by branch.
 
-Scenario descriptions stay in the brief, user-facing form defined below — the
+Scenario descriptions stay in the user-facing form defined below — the
 line numbers live in `coverage_targets`, not in the description text.
 
 **EXISTING_COVERAGE output:**
@@ -141,21 +145,42 @@ When `coverage_status` is absent (backward compatibility), treat as `NEW`.
 
 ## Scenario Description Rules
 
-### Keep It Brief
+### One sentence: the action and what passes it
 
-| GOOD (Brief) | BAD (Verbose) |
-|:-------------|:--------------|
-| Verify password reset via email | Verify that when a user requests a password reset, the system sends a reset email to the registered address |
-| Test API backward compatibility | Test that the API maintains backward compatibility with previous versions |
-| Validate RBAC permissions | Validate that RBAC permissions are properly enforced for the operation |
+A scenario says what is done and what is observed when it passes. A reader who
+has never seen the feature can tell a pass from a fail.
+
+| Scenario | Why |
+|:---------|:----|
+| Request a password reset for a registered address and verify a reset email arrives there | GOOD: the action and the observable result |
+| Submit a quota of zero and verify the request is rejected with a validation error and the quota is unchanged | GOOD: says what "rejected" looks like |
+| Verify password reset via email | BAD: a topic, with no pass criterion |
+| Verify quota validation works correctly | BAD: "works correctly" is nothing a test can observe |
+
+### The team's form wins
+
+When stp-generator passes the team's template or review rules
+(`repo_rules.stp_template`, `repo_rules.stp_review_rules`), write scenarios in
+the form they show. The template's scenario slot and its examples set the shape
+and about how long a scenario is, and a rule the team states about scenarios (a
+pass criterion, a tier tag, a role) is followed as written. The format below is
+the default for a team that states none.
 
 ### Format
 
-- Start with action verb: Verify, Test, Validate, Confirm
-- One short phrase (5-10 words)
-- NO test steps, preconditions, or expected results
-- NO specific commands, API calls, or values
-- Describes WHAT is tested, not HOW
+- One sentence: it starts with the action (Create, Submit, Upgrade) or with
+  Verify, and it ends with the observable result
+- As short as stating both allows; never a second sentence
+- "works", "works correctly", "as expected", "is handled" are not results:
+  say what is observed
+- NO step lists and NO preconditions: those belong in the STD
+- NO commands or API calls; a value only where the result needs one (a
+  threshold, a count, the error the user sees)
+- The result is something the user can observe, in the user's terms
+  (stp-generator Rule A), never an internal component's state
+
+The short examples in the tables below name a behaviour to cover. Write each
+scenario out in this form.
 
 ### Positive Scenarios
 
@@ -223,11 +248,11 @@ Output:
 
 ```yaml
 test_scenarios:
-  - description: Verify export after concurrent write
+  - description: Export data while writes continue and verify the export completes and holds every record written before it started
     type: positive
-  - description: Verify export with pending write operation
+  - description: Export data with a write still pending and verify the export holds that record once the write completes
     type: positive
-  - description: Verify error for export during active write
+  - description: Start an export while an exclusive write holds the data and verify the export is refused with a retry error
     type: negative
 ```
 
@@ -242,13 +267,11 @@ Output:
 
 ```yaml
 test_scenarios:
-  - description: Verify API rejects zero quota value
+  - description: Submit a quota of zero and verify the request is rejected with a validation error and the quota is unchanged
     type: negative
-  - description: Verify API rejects negative quota value
+  - description: Submit a negative quota and verify the request is rejected with a validation error and the quota is unchanged
     type: negative
-  - description: Verify API rejects exceeding max quota
-    type: negative
-  - description: Verify descriptive error message returned
+  - description: Submit a quota above the maximum and verify the rejection names the maximum allowed
     type: negative
 ```
 
@@ -535,11 +558,9 @@ For each requirement:
 
 Probed scenarios follow all existing format rules:
 
-- 5-10 word descriptions
-- Action verb prefix (Verify, Test, Validate, Confirm)
-- No test steps, preconditions, or expected results
-- No specific commands, API calls, or values
-- Describes WHAT is tested, not HOW
+- One sentence: the action and the observable result (Scenario Description Rules)
+- The team's form when `repo_rules` shows one
+- No step lists, preconditions, commands or API calls
 
 Do NOT generate scenarios for dimensions that produce trivial or platform-level tests
 (existing exclusion rules still apply).

@@ -44,18 +44,20 @@ Scope items and testing goals describe **what the user can do and observe**, not
 - **Observable Outcome** — what the user/admin sees happen. E.g. "Service applies new config without downtime."
 - **Internal Mechanism** — how the system achieves it under the hood. E.g. "Rolling restart, config sync, health check."
 
-**Layer placement:** Scope (II.1), Goals (II.1), and Test Scenarios (III) use ONLY User Action and Observable Outcome. Internal Mechanism is excluded from those and goes ONLY to Technology Challenges (I.3), Risks (II.5), and Comments. Observable Outcome may additionally appear in Comments.
+**Layer placement:** Scope (II.1), Goals (II.1), and Test Scenarios (III) use ONLY User Action and Observable Outcome. Internal Mechanism is excluded from those and goes ONLY to Technology Challenges (I.3), Risks (II.5), and Comments, where it is written as its effect on testing (what it makes hard to test or likely to break), not as a description of how it works. Observable Outcome may additionally appear in Comments.
 
 **Litmus test (canonical statement — applies wherever this file references it).** Apply the **"Release Notes" test** to every sentence in scope, goals, test scenarios, and the Feature Overview:
 
-> "Would this sentence appear in customer-facing release notes?"
+> "Would a customer who reads the release notes and the product documentation know every term in this sentence, and could they observe what it says?"
 
 YES → keep it (e.g. "You can now change the network configuration on a running resource without restarting it."). NO → move it to Technology Challenges, Risks, or Comments (e.g. "The reconciler compares status annotations to detect changes.").
+
+**The test is about vocabulary, not depth.** A test plan goes deeper than release notes do. A goal names every configuration dimension a test author needs to build the test, and a scenario states its observable pass criterion. "Change the endpoint in a running service's config and verify the service answers on the new endpoint within a minute, with no restart" would never be a release note, and it is what a scenario should say: every term is the user's and every claim is something they can observe. Writing "Verify config changes work" instead removes the depth and keeps nothing a reviewer or a test author can use.
 
 **Section III application.** The litmus test applies **per-item**: both **Requirement Summary** and **Test Scenario** must use User Action / Observable Outcome language only.
 
 - **Requirement Summary** MUST use user-story format ("As a [role], I want to [action]"). Format rules, role derivation, and rewrite logic are owned by the **requirement-mapper** skill — defer to it for detail. Example: "RestartRequired condition is not set for config-only changes" (BAD, internal mechanism) → "As an admin, I want to modify the network config without triggering a restart" (GOOD).
-- **Test Scenario** MUST be a short, user-perspective phrase — what the user observes, not the technical operation. Example: "Verify config change takes effect and service connects to new endpoint" (BAD, verbose/technical) → "Verify service is reachable on new endpoint" (GOOD).
+- **Test Scenario** MUST be one user-perspective sentence: the action and the observable result that passes it. The form is owned by the **scenario-builder** skill, and the team's template and review rules win where they show one (`repo_rules.stp_template`, `repo_rules.stp_review_rules`). Examples: "Verify config change works correctly" (BAD: no pass criterion) and "Verify the reconciler updates the endpoint annotation" (BAD: internal mechanism) → "Change the endpoint in a running service's config and verify the service answers on the new endpoint with no restart" (GOOD).
 
 **Documented user-facing objects.** When the team's template or review rules (`repo_rules.stp_template`, `repo_rules.stp_review_rules`) allow it, a documented object the user creates or edits (a resource kind, a feature gate named in the feature's documentation) is user language: name it, and define it in Document Conventions. Internal fields, components and mechanisms stay out.
 
@@ -265,7 +267,7 @@ Requirements tagged `EXISTING_COVERAGE` are NOT passed to scenario-builder; they
 
 ### Step 3: Build Test Scenarios
 
-For each validated requirement with `coverage_status: NEW` or `PARTIAL_COVERAGE`, invoke the **scenario-builder** skill and apply it (skip `EXISTING_COVERAGE`). It generates concise scenario descriptions, includes both positive and negative scenarios, and keeps descriptions brief (one phrase each).
+For each validated requirement with `coverage_status: NEW` or `PARTIAL_COVERAGE`, invoke the **scenario-builder** skill and apply it (skip `EXISTING_COVERAGE`). Pass it `repo_rules.stp_template` and `repo_rules.stp_review_rules` when the project has them. It writes one sentence per scenario (the action and its observable pass criterion, in the team's form when those rules show one) and includes both positive and negative scenarios.
 
 ### Step 4: Classify Test Types
 
@@ -327,7 +329,7 @@ Generate each STP section, applying Domain Judgment Rules A-L throughout. The se
 - **HARD CONSTRAINT:** 2-8 sentences (the upstream limit); aim for 3-5. Fewer than 2 → expand.
 - Sentence 1: what the feature lets the user do (user action, not implementation). Sentence 2: why it matters — problem solved or value provided. Sentences 3-4 (optional): supported modes, maturity phase, or key capabilities.
 - **MUST NOT contain:** operator names, CRD names, API group/version strings, internal transfer mechanisms or protocols, script names or helper binary names, internal key types or authentication mechanisms, reconciliation phases or controller lifecycle details, source code component names, controller names.
-- Apply Rule A's release-notes litmus test to every sentence; rewrite anything that wouldn't appear in release notes.
+- Apply Rule A's release-notes litmus test to every sentence; rewrite anything a reader of the release notes would not recognise.
 
 **Section I: Motivation and Requirements Review**
 
@@ -349,7 +351,7 @@ Generate each STP section, applying Domain Judgment Rules A-L throughout. The se
 
 **Section III: Test Scenarios & Traceability** — Requirements-to-Tests Mapping in bullet-based format:
 
-- Format: `- **[Jira-123]** — As a user, I want to...`; under it one line per scenario, `  - *Test Scenario:* **TS-{NN}**: [Tier 1] Verify ...` (brief phrase, user-facing per Rule A; the tag is `[Tier N]` in tier mode or the test type — `[functional]`, `[integration]`, `[e2e]`, `[unit]` — in auto mode, inline, never a separate `*Test Type:*` line; a coverage tag per Rule L follows it), followed by `    - *Priority:* P0` (with its goal's phase tag, `P0 [TP]`, when the template defines one)
+- Format: `- **[Jira-123]** — As a user, I want to...`; under it one line per scenario, `  - *Test Scenario:* **TS-{NN}**: [Tier 1] Verify ...` (one sentence with its observable pass criterion, user-facing per Rule A; the tag is `[Tier N]` in tier mode or the test type — `[functional]`, `[integration]`, `[e2e]`, `[unit]` — in auto mode, inline, never a separate `*Test Type:*` line; a coverage tag per Rule L follows it), followed by `    - *Priority:* P0` (with its goal's phase tag, `P0 [TP]`, when the template defines one)
 - Requirement ID: Jira issue key (never invented IDs); Requirement Summary: specific, unique per item, user-story format
 - Tier: exactly one per scenario (Rule J), written inline as `[Tier 1]`, `[Tier 2]` or `[Tier 3]` — never `Tier 1 (Functional)` (output-validator rejects it). Tier 1: single feature, isolated; Tier 2: end-to-end user workflows, upgrade paths; Tier 3: extended validation with higher execution cost (per `repo_rules.testing_tiers` when fetched). Auto mode uses the test-type tag instead.
 - Filter out prerequisites-as-scenarios (Rule C)
