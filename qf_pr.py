@@ -284,3 +284,73 @@ def commit_on_branch(repo: str, branch: str, head_sha: str, files: list[dict], p
               {"message": message, "tree": tree, "parents": [head_sha]})["sha"]
     api("PATCH", f"{base}/git/refs/heads/{urllib.parse.quote(branch, safe='')}", token, {"sha": sha})
     return sha
+
+
+# --- the PR's description ----------------------------------------------------
+
+# Where GitHub looks for a repo's pull request template.
+PR_TEMPLATE_PATHS = (".github/PULL_REQUEST_TEMPLATE.md", ".github/pull_request_template.md",
+                     "PULL_REQUEST_TEMPLATE.md", "pull_request_template.md",
+                     "docs/PULL_REQUEST_TEMPLATE.md", "docs/pull_request_template.md")
+
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
+# "What this PR does / why we need it:", "Description", "Summary".
+_WHAT_RE = re.compile(r"\bwhat\b.*\b(pr|pull request|change)\b.*\bdo|^(short )?(description|summary)\b", re.I)
+# "Special notes for your reviewer", "Reviewer notes".
+_NOTES_RE = re.compile(r"\bnotes?\b.*\breviewers?\b|\breviewers?\b.*\bnotes?\b", re.I)
+# A labelled line the template leaves empty: "**VEP issue**: <!-- hint -->".
+_EMPTY_FIELD_RE = re.compile(r"^(\s*(?:[-*]\s+)?\*\*([^*]+?)\*\*:?)[ \t]*(?:<!--.*?-->)?[ \t]*$")
+
+
+def pr_description(template: str | None, what: str, notes: str = "",
+                   fields: list[tuple[str, str, str]] | None = None) -> str:
+    """A pull request's description, in the shape its repo asks for.
+
+    With the repo's own template: `what` goes under its "What this PR does"
+    (or Description / Summary) heading and `notes` under its notes-for-the-
+    reviewer heading. `fields` are (label, pattern, value): a labelled line the
+    template leaves empty takes the value of the first field whose pattern
+    matches its label ("**VEP issue**:" takes the enhancement link). Every other
+    part of the template stays as it is, for the person to fill.
+
+    With no template, or one with no such heading, the same content goes under
+    plain headings; a field the template has no line for leads `what`.
+    """
+    fields = [f for f in (fields or []) if f[2]]
+    lines = (template or "").replace("\r\n", "\n").split("\n")
+
+    def field_for(line: str):
+        m = _EMPTY_FIELD_RE.match(line)
+        label = m.group(2).rstrip(":").strip() if m else ""
+        return next(((m, f) for f in fields if label and re.search(f[1], label, re.I)), None)
+
+    homeless = [f for f in fields if not any((hit := field_for(ln)) and hit[1] is f for ln in lines)]
+    what = "\n".join([f"**{label}:** {value}" for label, _, value in homeless] + ([""] if homeless else []) + [what])
+
+    # Sections: [heading line or None, body lines].
+    sections: list[list] = [[None, []]]
+    for line in lines:
+        if _HEADING_RE.match(line):
+            sections.append([line, []])
+        else:
+            sections[-1][1].append(line)
+
+    out: list[str] = []
+    placed = {"what": False, "notes": not notes}
+    level = "##"
+    for heading, body in sections:
+        title = _HEADING_RE.match(heading).group(2) if heading else ""
+        if heading and not placed["what"] and _WHAT_RE.search(title):
+            placed["what"], level = True, _HEADING_RE.match(heading).group(1)
+            body = ["", what, ""]
+        elif heading and not placed["notes"] and _NOTES_RE.search(title):
+            placed["notes"] = True
+            body = ["", notes, ""]
+        else:
+            body = [(hit[0].group(1) + " " + hit[1][2]) if (hit := field_for(ln)) else ln for ln in body]
+        out += ([heading] if heading else []) + body
+    if not placed["what"]:
+        out += ["", "## What this PR does", "", what]
+    if not placed["notes"]:
+        out += ["", f"{level} Notes for the reviewer", "", notes]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip() + "\n"

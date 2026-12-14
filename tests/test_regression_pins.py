@@ -962,3 +962,28 @@ def test_verified_tests_go_to_their_place_in_the_tests_repo(env, captured_reques
                     json={"github_token": TOKEN, "stp_folder": "sig-x"})
     assert r.status_code == 200, r.text
     assert _trees_by_repo(captured_requests)["w8org/tests"] == ["tests/widgets/test_qf_widget.py"]
+
+
+def test_a_new_pr_is_described_in_its_repos_own_template(env, captured_requests, monkeypatch):
+    """The STP PR follows the design-docs repo's pull request template. The
+    tests repo keeps none here, so its PR says the same kind of thing under
+    plain headings, and links the plan the tests implement."""
+    jid = "PUSH-16"
+    _seed_canonical(env, jid)
+    (env / jid / "stp" / f"{jid}_test_plan.md").write_text(
+        "## **Widget resize - Quality Engineering Plan**\n\n- **Enhancement(s):** https://example.com/veps/7\n")
+    _seed_repos_yaml(ui.CONFIG, "example", primary="w8org/tests", design_docs="w8org/design-docs")
+    monkeypatch.setattr(ui, "_GITHUB_TOKEN", "")
+    template = "### STP Metadata\n\n**VEP issue**: <!-- a link -->\n\n### What this PR does\n<!-- summarize -->\n"
+    monkeypatch.setattr(ui, "_github_get_file_content", lambda org, repo, path, token:
+                        template if (repo, path) == ("design-docs", ".github/PULL_REQUEST_TEMPLATE.md") else None)
+    r = client.post(f"/api/pipelines/{jid}/push-pr", headers=HDR, json={"github_token": TOKEN, "stp_folder": "sig-x"})
+    assert r.status_code == 200, r.text
+    bodies = {q.full_url.split("/repos/")[1].rsplit("/pulls", 1)[0]: json.loads(q.data)["body"]
+              for q in captured_requests if q.full_url.endswith("/pulls") and q.data}
+    docs, tests = bodies["w8org/design-docs"], bodies["w8org/tests"]
+    assert docs.startswith("### STP Metadata\n\n**VEP issue**: https://example.com/veps/7\n\n### What this PR does\n\n"
+                           f"Adds the Software Test Plan for **Widget resize** ([{jid}]("), docs
+    assert "`stps/sig-x/widget-resize.md`" in docs and "Drafted with QualityFlow" in docs
+    assert tests.startswith("## What this PR does\n\nAdds the generated tests for"), tests
+    assert "None was run." in tests and "https://github.com/o/r/pull/1" in tests
