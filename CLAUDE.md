@@ -136,7 +136,10 @@ Resources are deployed to `.claude/` and/or `.cursor/` directories. The `config/
   → opens or updates the PRs that put the STP in the team's design-docs repo
     (stps/<folder>/{JIRA_ID}.md) and verified tests in its tests repo; never
     commits to the QualityFlow repo. The dashboard's Push to PR does the same,
-    and updates an open PR in place (refusing to overwrite edits made on it)
+    and updates an open PR in place (refusing to overwrite edits made on it).
+    A new PR's description fills the repo's own pull request template (what
+    the PR adds, counted from the STP; its enhancement link) and leaves the
+    rest of the template to the person
 
 uv run pipeline_runner.py watch [--label qf-generate] [--max 2] [--dry-run]
   → the Jira label trigger, dashboard-independent: one pass runs the STP for
