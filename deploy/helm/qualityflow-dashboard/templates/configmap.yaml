@@ -23,6 +23,27 @@ data:
   QF_FORWARDED_ALLOW_IPS: {{ .Values.network.forwardedAllowIps | quote }}
   CORS_ORIGINS: {{ .Values.cors.origins | quote }}
   QF_RUNNER: {{ if .Values.runner.enabled }}"cli"{{ else }}""{{ end }}
+  {{- $rc := int .Values.runner.containers.count }}
+  {{- if gt $rc 0 }}
+  {{- if not .Values.runner.enabled }}
+  {{- fail "runner.containers.count needs runner.enabled: true" }}
+  {{- end }}
+  {{- $ports := list }}
+  {{- range $i := until $rc }}
+  {{- $ports = append $ports (toString (add (int $.Values.runner.containers.basePort) $i)) }}
+  {{- end }}
+  # One run agent per run container, on localhost.
+  QF_RUN_AGENTS: {{ join "," $ports | quote }}
+  # The checkouts the dashboard clones and the runs read: on a volume every
+  # container mounts.
+  QF_REPOS_DIR: /repos
+  # Go's and gopls's caches next to the checkouts, so the cache the dashboard
+  # warms while idle is the one a run's language server starts from. (A run's
+  # HOME is emptied after every run.)
+  GOCACHE: /repos/.cache/go-build
+  GOMODCACHE: /repos/.cache/go-mod
+  GOPLSCACHE: /repos/.cache/gopls
+  {{- end }}
   {{- $a := .Values.auth }}
   {{- if not (or $a.apiKey $a.existingSecret .Values.oidc.enabled $a.jira $a.githubOrg $a.personalKeysSecret $a.openshiftLogin.enabled) }}
   # No sign-in configured — ui.py refuses to start without one unless
