@@ -157,6 +157,21 @@ extraEnv: {}
 # extraEnv QF_RUNNER_DEFAULT_RUNTIME to "claude" or "cursor" to change that).
 runner:
   enabled: false
+  # Run each run in a container of its own, next to the dashboard in the same
+  # pod, instead of inside the dashboard's container (deploy/README.md "Run
+  # containers"). A run is an agent with a shell. In a container of its own it
+  # cannot read another run's credentials through /proc, never sees the
+  # dashboard's secrets or the pod's service-account token, and what it leaves
+  # behind is removed before the next run. Runs still share the outputs volume
+  # and the repo checkouts.
+  containers:
+    # How many runs can go at once; 0 keeps runs in the dashboard's container.
+    # Each run container reserves its own resources: size the node for count
+    # times `resources` below.
+    count: 0
+    basePort: 8441
+    # Empty: the dashboard's own `resources`.
+    resources: {}
 
 auth:
   # Name of an existing Secret to use instead of the one this chart creates.
