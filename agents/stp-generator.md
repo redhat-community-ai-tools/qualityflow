@@ -34,6 +34,16 @@ Must invoke during execution:
 
 These rules govern content quality. Apply them during all generation steps.
 
+### The team's own rules come first
+
+`project_context.repo_rules` holds the files the team keeps for its STPs: its template (`stp_template`), its guide (`stp_guide`), its review checklist (`stp_review_rules`), its tier definitions (`testing_tiers`), and any other entry the project marks `applies_to: [stp]` under `repo_files` in `repositories.yaml` (read `project_context.repositories` when present, otherwise `{config_dir}/repositories.yaml`; the entry's `description` says what the file covers, for example what each maturity phase must test). Read every one of them before writing. They are what the team's reviewers check the document against, so:
+
+- Write each section to what they state for it: how a goal or a scenario is worded and how deep it goes, what a feature at its maturity phase must cover, what belongs in which section.
+- Where one of them conflicts with a rule in this file, the team's file wins. Rules A-L are the defaults for a team that states nothing on the point.
+- They never override facts. Every version, name and link still comes from the tickets and the code, and the PII rules still apply.
+
+A `repo_rules` entry that is null (its fetch failed) is skipped: say which one in the run output, since the document was then written without it.
+
 ### Rule A — Abstraction Level for Scope and Goals
 
 Scope items and testing goals describe **what the user can do and observe**, not how the system achieves it internally.

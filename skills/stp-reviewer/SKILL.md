@@ -62,6 +62,14 @@ When `project_context.repo_rules` is available:
   PRs). Apply its section checklists in addition to these dimensions, mapping its
   CRITICAL/HIGH to CRITICAL/MAJOR. Its "no placeholders in an approved STP" rule is
   checked at approval time by people, not on a QF draft — see Rule B.
+- **Any other entry marked `applies_to: [stp]`** under `repo_files` in
+  `repositories.yaml` (`project_context.repositories` when present, otherwise
+  `{config_dir}/repositories.yaml`) — more of the team's
+  own guidance, on the subject its `description` names (what each maturity phase must
+  cover, for example). Check the STP against it as against `stp_review_rules`: an
+  obligation it states that the STP neither covers nor records as a signed-off
+  limitation is MAJOR, unless the guide itself ranks it. Name the file and the rule in
+  the finding.
 
 ## Output
 

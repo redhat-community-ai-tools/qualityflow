@@ -299,7 +299,7 @@ config/README.md "Repo config layers".
 | `std_review` | true | Block `/review-std` with early exit, and skip the automatic review/refine chain in `/std-builder` |
 | `lsp_analysis` | true | Skip regression-analyzer in STP pipeline, skip lsp-tracer/feature-finder in code generation |
 | `pii_sanitization` | true | Skip pii-sanitizer invocation in document-formatter |
-| `repo_files_fetch` | true | Skip project-resolver's repo-file fetch step, so `repo_rules` stays empty and the STP/STD reviewers fall back to generic default rules (lower review confidence) |
+| `repo_files_fetch` | true | Skip project-resolver's repo-file fetch step, so `repo_rules` stays empty: the STP generator writes to QualityFlow's default wording rules instead of the team's own, and the STP/STD reviewers fall back to generic default rules (lower review confidence) |
 | `polarion_lint` | false | Python stubs get no `# noqa: PID001` on their `def` lines. Set it true for a tests repo that runs the RedHatQE flake8 PolarionIds plugin (`enable-extensions = PID`), which fails every test without `@pytest.mark.polarion("PROJ-<n>")`, stubs included; `/review-std` then runs `validate_std.py --polarion-lint` |
 | `pr_autofix` | false | `pipeline_runner.py review-loop` skips the team's PRs. When true, it addresses new review comments on a QualityFlow PR only once a person labels that PR `qf-autofix` |
 

@@ -364,8 +364,9 @@ and is used in output paths, test IDs, and all downstream processing.
 | Skill | Uses from repo_rules |
 |:------|:--------------------|
 | template-engine | `stp_template` — official STP template structure |
-| stp-generator | `stp_template`, `stp_guide` — template + guide for generation |
+| stp-generator | `stp_template`, `stp_guide`, `stp_review_rules`, `testing_tiers` — the team's own rules for the document, applied while writing; they win over the generator's defaults |
 | stp-reviewer | `stp_template`, `stp_guide`, `testing_tiers`, `stp_review_rules` — review against official docs and the team's own review checklist |
+| stp-generator, stp-reviewer | any other entry whose `repo_files` config has `applies_to: [stp]` — extra team guidance, on the subject its `description` names |
 | std-generator | `std_format`, `agents_rules` — STD format rules + coding standards |
 | stub-generator | `std_format`, `agents_rules` — PSE format + stub conventions |
 | test-generator | `agents_rules` — fixture, marker, and code pattern rules |
