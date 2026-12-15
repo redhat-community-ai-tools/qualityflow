@@ -71,6 +71,15 @@ def test_opening_a_ticket_hides_the_section_screens():
                                      "agenticView", "coverageView"))
 
 
+def test_reset_toast_counts_the_files_the_server_lists():
+    """The reset answer lists the archived files under files_cleared; the toast read a
+    field the server never sends and always said 0 files."""
+    src = (ROOT / "ui" / "index.html").read_text()
+    toast = src[src.index("/reset/' + encodeURIComponent(fromPhase)"):][:400]
+    assert "(result.files_cleared || []).length" in toast and "result.archived" not in toast
+    assert '"files_cleared": cleared' in (ROOT / "ui.py").read_text()
+
+
 def test_test_with_a_multiline_signature_is_traced():
     # Generated tests wrap long fixture lists; the [TS-...] tag sits in the
     # docstring after the closing ") -> None:", not on the line after def.

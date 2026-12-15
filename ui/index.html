@@ -7916,7 +7916,7 @@ EOF</code></pre>
                     var result = await api('/api/pipelines/' + encodeURIComponent(jiraId) + '/reset/' + encodeURIComponent(fromPhase), {
                         method: 'POST'
                     });
-                    showToast('Reset from ' + meta.label + ': ' + (result.archived || 0) + ' files archived', 'success');
+                    showToast('Reset from ' + meta.label + ': ' + (result.files_cleared || []).length + ' files archived', 'success');
                     showPipelineDetail(jiraId);
                     refreshData();
                 } catch (e) {
