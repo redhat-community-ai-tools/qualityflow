@@ -55,6 +55,14 @@ review_sla:
 #   default_approvers:
 #     - {name: "Sam Lee", github: "samlee", role: "QE Lead"}
 
+# Optional: reviewer personas. One more review pass per name, each a markdown
+# file in the team's repo (repositories.yaml repo_files: review_persona_<name>).
+# Off unless set; see config/README.md and templates/review-persona.example.md.
+# review_personas:
+#   stp: [developer, product-manager]
+#   std: [developer]
+# Stages, when one persona builds on what others found: stp: [[developer], [product-manager]]
+
 # Optional: STP document header
 # stp_document:
 #   header: "My Project Test Plan"

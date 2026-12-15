@@ -2,7 +2,7 @@
 name: refine-std
 description: Iteratively refine an STD (YAML + test stubs) by running review, fixing findings, and re-reviewing until approved
 argument-hint: <JIRA-ID> [--address-findings] [--no-notes] [--rereview]
-allowed-tools: Read, Write, Edit, Glob, Grep, Skill
+allowed-tools: Read, Write, Edit, Task, Glob, Grep, Skill
 ---
 
 # Refine STD for $ARGUMENTS
@@ -47,6 +47,22 @@ runs it (with `--no-notes`) whenever its review has critical or major findings.
   the reason.
 - **No gate changes:** Do not write `approvals.yaml` or pipeline state — the dashboard
   resets the approval gate after the run.
+
+### Reviewer Persona Findings
+
+When the review report has a `## Persona Reviews` section (the project configures
+`review_personas`; see the **persona-reviewer** skill):
+
+- **Defects** join the fix queue like any other finding: one group per persona, after
+  the dimension groups of the same severity.
+- **Items waiting on a person** never enter the queue. A decision or a signature is not
+  resolved by an edit: leave the document as it is for them, and copy them unchanged
+  into the refinement log under "Waiting on a person".
+- **Re-review (Step 4.4):** re-run only the personas whose defects this iteration edited
+  for (persona-reviewer `only:`); the other personas' sections are carried over as they
+  are. A re-review does not pay again for a persona nothing was changed for.
+- Persona sections are not in the dimension baseline (Step 3): a persona has no PASS to
+  protect.
 
 ## Workflow
 
@@ -458,6 +474,13 @@ Their edits were rolled back. These may require manual attention or a different 
 strategy:
 
 - {dimension}: regression detected in {regressed dimension}
+
+{If the review report has a `## Persona Reviews` section:}
+## Waiting on a person
+
+Not fixable by an edit; copied unchanged from the review report:
+
+- {role}: {the decision or sign-off asked for} ({location})
 
 {If --address-findings:}
 ## Reviewer notes

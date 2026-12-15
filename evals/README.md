@@ -1,7 +1,7 @@
 # Plugin evals
 
 `claude plugin eval` suite for QualityFlow. Cases 01–04 cover the `/review-stp` flow; cases
-10–27 cover one skill each.
+10–28 cover one skill each.
 Each case runs with the plugin and without it; `Δ` is what QualityFlow adds.
 
 | Case | Expected | What it catches |
@@ -34,6 +34,7 @@ team's own project config (whole STD flows, project-resolver, review-rules-extra
 | `25-feature-finder` | feature-finder | Finds entry points with no PR; no false leads |
 | `26-test-generator` | test-generator | Three runnable pytest tests in the repo's style |
 | `27-std-generator-mini` | std-generator, stub-generator | Small STP to STD YAML plus PSE stubs |
+| `28-persona-reviewer` | persona-reviewer | A team persona's blocking finding is counted; an empty sign-off waits on a person and is not; the persona stays in its scope |
 
 Not covered: **pipeline-state** (needs Bash, refused on machines whose `~/.docker` holds
 symlinks) and **lsp-tracer** (eval runs provide no LSP tool).

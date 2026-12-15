@@ -137,6 +137,33 @@ def validate_project(project_dir: Path, schema: dict, defaults: dict) -> list[st
             isinstance(m, str) and re.fullmatch(r"[A-Za-z_]\w*", m) for m in marks)):
         errors.append("  stub_marks must be a list of pytest mark names, e.g. [manual]")
 
+    # 5b3. review_personas: the reviewer personas a review runs, per document.
+    #      Each name is a team file, repo_files.review_persona_<name>; a name
+    #      with no file would silently review with one persona fewer.
+    personas = project_data.get("review_personas")
+    if personas is not None:
+        repo_files = (load_yaml(project_dir / "repositories.yaml") or {}).get("repo_files") or {}
+        if not isinstance(personas, dict) or set(personas) - {"stp", "std"}:
+            errors.append("  review_personas must be a mapping with stp and/or std, each a list of persona names")
+        else:
+            for doc, names in personas.items():
+                # A list of names is one stage; a list of lists is stages in order
+                # (a later stage is given the earlier stages' reports).
+                if isinstance(names, list) and names and all(isinstance(n, list) for n in names):
+                    names = [n for stage in names for n in stage]
+                if not (isinstance(names, list) and len(set(map(str, names))) == len(names) and all(
+                        isinstance(n, str) and re.fullmatch(r"[A-Za-z0-9][\w-]*", n) for n in names)):
+                    errors.append(f"  review_personas.{doc} must be a list of distinct persona names (letters, digits, "
+                                  "- and _), or a list of such lists (stages)")
+                    continue
+                for n in names:
+                    entry = repo_files.get(f"review_persona_{n}")
+                    if not (isinstance(entry, dict) and entry.get("repo") and entry.get("path")):
+                        errors.append(f"  review_personas.{doc}: '{n}' has no repositories.yaml repo_files entry "
+                                      f"review_persona_{n} (repo + path)")
+            if any(isinstance(v, list) and v for v in personas.values()) and not merged_toggles.get("repo_files_fetch"):
+                errors.append("  review_personas needs feature_toggles.repo_files_fetch: true (persona files are fetched team files)")
+
     # 5c. stakeholders: STP Section IV names. A malformed entry would silently
     #     drop a person from every STP's sign-off list.
     people = project_data.get("stakeholders")

@@ -31,4 +31,5 @@ project_context:
     current_version: N/A
   scenario_tiers: []
   stub_marks: []
+  review_personas: {}
   repo_rules: {}

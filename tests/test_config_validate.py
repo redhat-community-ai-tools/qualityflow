@@ -101,6 +101,64 @@ def test_stub_marks_must_be_mark_names(tmp_path):
     assert proc.returncode != 0 and "stub_marks" in proc.stdout + proc.stderr
 
 
+def with_personas(tmp_path, personas, files=("pm",), toggles=None):
+    """The example config with review_personas set and one repo_files entry per name in `files`."""
+    dst = mutated_config(tmp_path, lambda d: (d.update(review_personas=personas),
+                                              d.setdefault("feature_toggles", {}).update(toggles or {})))
+    repos = dst / "projects" / "example" / "repositories.yaml"
+    data = yaml.safe_load(repos.read_text())
+    data["repo_files"] = {f"review_persona_{n}": {"repo": "design_docs_repo", "path": f"docs/review-personas/{n}.md"}
+                          for n in files}
+    repos.write_text(yaml.safe_dump(data, sort_keys=False))
+    return dst
+
+
+def test_review_personas_each_name_needs_its_team_file(tmp_path):
+    """A persona is a file in the team's repo. A listed name with no repo_files
+    entry would review with one persona fewer and say nothing."""
+    proc = run_validate(with_personas(tmp_path, {"stp": ["pm"], "std": []}))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    staged = tmp_path / "staged"           # stages: the second gets the first's reports
+    staged.mkdir()
+    proc = run_validate(with_personas(staged, {"stp": [["qe", "dev"], ["pm"]]}, files=("qe", "dev", "pm")))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    bads = ({"stp": ["pm", "dev"]},        # dev has no repo_files entry
+            {"stp": ["pm", "pm"]},         # listed twice
+            {"stp": [["pm"], ["pm"]]},     # in two stages
+            {"stp": [["pm"], "dev"]},      # names and stages mixed
+            {"stp": "pm"},                 # not a list
+            {"plan": ["pm"]},              # neither stp nor std
+            ["pm"])                        # not per document
+    for i, bad in enumerate(bads):
+        tmp = tmp_path / f"bad{i}"
+        tmp.mkdir()
+        proc = run_validate(with_personas(tmp, bad))
+        assert proc.returncode != 0 and "review_personas" in proc.stdout + proc.stderr, bad
+    # Persona files are fetched team files: with the fetch off there is nothing to run.
+    tmp = tmp_path / "nofetch"
+    tmp.mkdir()
+    proc = run_validate(with_personas(tmp, {"stp": ["pm"]}, toggles={"repo_files_fetch": False}))
+    assert proc.returncode != 0 and "repo_files_fetch" in proc.stdout + proc.stderr
+
+
+def test_resolver_hands_review_personas_through(tmp_path):
+    """The review reads project_context.review_personas; absent means no persona pass."""
+    def resolved(root):
+        resolver = root / "skills" / "project-resolver" / "resolve.py"
+        resolver.parent.mkdir(parents=True)
+        shutil.copy(REPO / "skills" / "project-resolver" / "resolve.py", resolver)
+        out = subprocess.run([sys.executable, str(resolver), "MYPROJ-1"], capture_output=True, text=True, cwd=root)
+        assert out.returncode == 0, out.stderr
+        return yaml.safe_load(out.stdout)["project_context"]["review_personas"]
+
+    off, on = tmp_path / "off", tmp_path / "on"
+    off.mkdir(), on.mkdir()
+    mutated_config(off, lambda d: None)
+    assert resolved(off) == {}
+    with_personas(on, {"stp": ["pm"], "std": []})
+    assert resolved(on) == {"stp": ["pm"], "std": []}
+
+
 def test_stakeholders_entry_without_name_fails(tmp_path):
     def mutate(data):
         data["stakeholders"] = {"default_reviewers": [{"name": "Jane Smith", "role": "QE"}],

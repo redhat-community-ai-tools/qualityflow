@@ -70,6 +70,9 @@ When `project_context.repo_rules` is available:
   obligation it states that the STP neither covers nor records as a signed-off
   limitation is MAJOR, unless the guide itself ranks it. Name the file and the rule in
   the finding.
+- **`review_persona_<name>` entries, and entries marked `applies_to: [personas]`** are
+  the team's reviewer personas and the files they share. They belong to the persona
+  passes (see Reviewer Personas below): do not apply them in the dimensions.
 
 ## Output
 
@@ -556,6 +559,24 @@ Link/stale-reference checks report under Rule N.
 
 ---
 
+## Reviewer Personas
+
+When `project_context.review_personas.stp` lists at least one name, apply the
+**persona-reviewer** skill after the dimensions and before writing the report, with
+`document: stp`, the STP path, the Jira and PR data this review holds, and the findings
+above. It runs one pass per persona file the team keeps in its repo and returns a
+`## Persona Reviews` section, defect counts and recommendation lines.
+
+- Add its defect counts to this review's: the verdict, the Summary table and the
+  machine-readable block cover the dimension findings **plus** the persona defects.
+- Its *waiting on a person* items are not findings and change no count.
+- A persona that did not fully run caps confidence at MEDIUM.
+
+With no personas configured, skip this section: the report has no `## Persona Reviews`
+and is exactly what it was.
+
+---
+
 ## Review Report Format
 
 Markdown with these sections, in order:
@@ -571,8 +592,12 @@ Markdown with these sections, in order:
    Finding`. Dim 2: coverage metrics table + uncovered criteria list. Dim 3: counts
    table (total, per tier, per priority, positive/negative) + per-scenario findings.
    Dims 4–7: findings prose.
+   With reviewer personas configured, `## Persona Reviews` follows here (the
+   persona-reviewer skill's section), and the Summary table gains a row
+   `Persona defects (included in the counts)`.
 5. `## Recommendations` — numbered, severity-ordered, each prefixed
    **[CRITICAL]**/**[MAJOR]**/**[MINOR]**.
+   A persona's defect also carries its persona: `**[MAJOR] [product-manager]**`.
 6. `## Confidence Notes` — factor table (Jira data available; linked issues fetched; PR
    data referenced; all sections present; template comparison possible; review rules
    loaded — YES/NO each) + confidence rationale.
@@ -610,7 +635,8 @@ minor_count: N
 ```
 
 Exactly these four keys; `verdict` is one of the three values; counts are integers
-matching the Summary table. This block supplements — never replaces — the human-readable
+matching the Summary table. Persona defects are in the counts; items waiting on a
+person are not. This block supplements — never replaces — the human-readable
 `## Verdict:` line and does not change verdict semantics.
 
 ---

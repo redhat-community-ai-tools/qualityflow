@@ -191,7 +191,7 @@ Skills are reusable, specialized units invoked by agents. Each skill lives in `s
 - **Mapping:** requirement-mapper, scenario-builder, tier-classifier, test-strategy-resolver
 - **Generation:** template-engine, std-generator, test-generator (unified, config-driven)
 - **Stubs:** stub-generator (unified, config-driven)
-- **Review:** stp-reviewer, std-reviewer, review-rules-extractor
+- **Review:** stp-reviewer, std-reviewer, review-rules-extractor, persona-reviewer (one pass per reviewer persona the team keeps in its repo)
 - **PR Fix Loop:** comment-classifier (classifies review comments for auto-fix routing)
 - **Utility:** jira-parser, link-resolver, pii-sanitizer, output-validator, table-generator
 - **Migration:** polarion-migration (Polarion export → triaged, team-approved STD stubs; its W2 agent is **polarion-triager**)
@@ -555,6 +555,15 @@ reports with verdicts:
 | `NEEDS_REVISION` | 1+ critical findings |
 
 Review reports are saved to `outputs/{JIRA_ID}/reviews/`.
+
+**Reviewer personas (optional).** A team keeps personas (a product manager, a
+developer, a QE lead) as markdown files in its own repo. With `review_personas`
+set in `project.yaml`, each review also runs one pass per persona through the
+**persona-reviewer** skill and the report gains a `## Persona Reviews` section.
+A persona's defects count toward the verdict and are fixed by refine; what only
+a named person can settle (a decision, a sign-off) is listed as waiting on a
+person, counted nowhere and never edited for. Off unless configured, central
+config only; QualityFlow ships no persona. See `config/README.md`.
 
 ## Configuration Documentation
 

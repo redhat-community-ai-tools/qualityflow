@@ -7,6 +7,7 @@ skills:
   - project-resolver
   - review-rules-extractor
   - stp-reviewer
+  - persona-reviewer
   - scenario-builder
   - output-validator
   - jira-parser
@@ -90,9 +91,14 @@ For each iteration:
 1. Select every unfixed dimension group (CRITICAL first) — one pass, one re-review
 2. Apply all groups' edits using the Edit tool
 3. Validate structure via output-validator skill
-4. Re-run review via stp-reviewer skill
+4. Re-run review via stp-reviewer skill (with reviewer personas configured, re-run only
+   the personas whose defects were edited for: persona-reviewer `only:`)
 5. Measure improvement (finding count delta)
 6. Stop if: APPROVED, max iterations, or an iteration with no improvement
+
+Persona findings (a `## Persona Reviews` section in the review report): a persona's
+defects are fixed like any finding. What waits on a person (a decision, a sign-off) is
+never edited for; copy it unchanged into the refinement log under "Waiting on a person".
 
 With `--address-findings`, "APPROVED" in the stop rule means 0 critical AND 0 major
 AND every `Human reviewer` item applied or not applied (MINORs are not targeted).

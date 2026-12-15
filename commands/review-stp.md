@@ -2,7 +2,7 @@
 name: review-stp
 description: Review a generated STP document for QE quality, rule compliance, and requirement coverage
 argument-hint: <JIRA-ID> [--fresh]
-allowed-tools: Read, Write, Edit, Glob, Grep, Skill, mcp__mcp-atlassian__jira_get_issue, mcp__mcp-atlassian__jira_search
+allowed-tools: Read, Write, Edit, Task, Glob, Grep, Skill, mcp__mcp-atlassian__jira_get_issue, mcp__mcp-atlassian__jira_search
 ---
 
 # Review STP for $ARGUMENTS
@@ -198,11 +198,25 @@ Perform the review across all 7 dimensions:
 6. **Test Strategy Appropriateness** — Validate Y/N/N/A classifications
 7. **Metadata Accuracy** — Compare metadata against Jira data
 
+### Step 5.5: Reviewer Personas (only when configured)
+
+If `project_context.review_personas.stp` lists at least one name, apply the
+**persona-reviewer** skill now, after the dimensions and before the report: one pass per
+persona file the team keeps in its repo (`repo_rules.review_persona_<name>`), each in
+its own subagent where the Task tool is available, otherwise one after another here.
+
+It returns a `## Persona Reviews` section, the personas' defect counts and their
+recommendation lines. Step 6 counts those defects with the dimension findings. Items
+*waiting on a person* (a decision or a sign-off only a named role can give) are listed
+in that section and counted nowhere.
+
+If the list is empty or absent, skip this step: nothing about the review changes.
+
 ### Step 6: Generate Review Report
 
 Generate the structured review report per the stp-reviewer skill's output format.
 
-Determine the verdict:
+Determine the verdict, over the dimension findings plus the persona defects from Step 5.5:
 - **APPROVED:** 0 critical findings, 0 major findings
 - **APPROVED_WITH_FINDINGS:** 0 critical findings, 1+ major or minor findings
 - **NEEDS_REVISION:** 1+ critical findings
@@ -258,6 +272,7 @@ Verdict: {APPROVED | APPROVED_WITH_FINDINGS | NEEDS_REVISION}
 Confidence: {HIGH | MEDIUM | LOW}
 
 Findings: {X} critical, {Y} major, {Z} minor
+{If personas ran:} Personas: {n} of {configured} ran, {W} items waiting on a person
 
 Reviewed: outputs/{JIRA_ID}/stp/{JIRA_ID}_test_plan.md
 Report:   outputs/{JIRA_ID}/reviews/{JIRA_ID}_stp_review.md
@@ -343,6 +358,9 @@ User: /review-stp {JIRA_ID}
   |
   v
 5. Invoke stp-reviewer skill (7 dimensions, rules A-P)
+  |
+  v
+5.5 Reviewer personas, when configured: persona-reviewer (one pass per team persona)
   |
   v
 6. Generate and save review report:

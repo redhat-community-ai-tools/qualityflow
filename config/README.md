@@ -189,6 +189,57 @@ module is imported at collection, so an unregistered mark fails under
 stub_marks: [manual]
 ```
 
+**review_personas** (optional) -- Reviewer personas: the points of view a team
+wants a document read from (a product manager, a developer, a QE lead), kept as
+plain markdown files in the team's own repo so its people's AI reviewers and
+QualityFlow's review use the same files. For each name listed, `/review-stp` or
+`/review-std` runs one more review pass with that persona's file (the
+**persona-reviewer** skill) and adds a section for it to the review report.
+
+```yaml
+review_personas:
+  stp: [requirements, developer, product-manager]
+  std: [developer]
+```
+
+- Each name needs a `repo_files` entry `review_persona_<name>` in
+  `repositories.yaml`; a name without one fails validation. QualityFlow ships no
+  persona, only a short example to copy:
+  `templates/review-persona.example.md`.
+- A file every persona shares (the report format they write in, the team's
+  severity levels) is a `repo_files` entry marked `applies_to: [personas]`.
+- A list of names is one stage: the personas do not depend on each other and
+  can run at the same time. When some personas build on what others found (a
+  product manager deciding on the defects a requirements persona filed), write
+  stages, a list of lists: each stage is given the reports of the stages
+  before it.
+
+  ```yaml
+  review_personas:
+    stp:
+      - [requirements, developer]
+      - [product-manager]
+  ```
+- A persona's **defects** count toward the verdict like any finding, tagged with
+  the persona, and Request changes (`--address-findings`) fixes the critical and
+  major ones. What only a named person can settle, an empty sign-off line or a
+  decision, is listed as **waiting on a person**, whatever rank the team's files
+  give it: it is not counted, does not change the verdict, and is never fixed by
+  an edit. A sign-off line that is missing, or filled with `Agreed` or `TBD`, is
+  a defect. A persona that only asks for decisions, never files defects,
+  counts nothing: all of its rows wait on a person.
+- A persona often leaves some checks to another persona. Configure the ones it
+  names, or those checks are not made: the report names any that is missing.
+- The passes run wherever the review runs, including the review `/stp-builder`
+  and `/std-builder` chain. A re-review inside refine re-runs only the personas
+  whose defects were edited for.
+- Persona files are fetched for a review or a refine only, and only the personas
+  listed for that document: a generation run does not load them.
+- Off unless set: with no `review_personas` a review is exactly what it was.
+  Each pass is one more model call and shows in the run's cost.
+- Central config only: a repo config layer may not set it, since it decides how
+  many model calls every review makes. Needs `repo_files_fetch: true`.
+
 **stakeholders** (optional) -- People every STP of this project lists for
 review and sign-off, beside the ones from Jira (assignee, QA contact, reporter,
 watchers, component leads) and the design-docs repo's CODEOWNERS. stp-generator
@@ -418,7 +469,7 @@ change only what `_schema.yaml` `config_layers` lists:
   `stp_document`, `scope_boundaries`, `scenario_tiers`, `stub_marks`,
   `sig_mappings`, `decorator_mappings`, and (a repo-root layer only)
   `nested_layers`; `display_name`, `review_sla`,
-  `model_policy`, `stakeholders` and anything else are errors. In the other
+  `model_policy`, `stakeholders`, `review_personas` and anything else are errors. In the other
   files a top-level key must be in the file's `_schema.yaml` spec or already in
   the central file; a toggle must exist in `_defaults.yaml` or the central
   `project.yaml`. A typo fails the run, naming the file and layer.
@@ -579,8 +630,27 @@ repo_files:
     repo: "design_docs_repo"
     path: "docs/testing-maturity-guide.md"
     fallback: null
-    applies_to: [stp]                  # the only document read this way today
+    applies_to: [stp]                  # read by the STP generator and reviewer
     description: "What an STP must cover at each maturity phase"
+```
+
+Reviewer personas are `repo_files` entries too (see `review_personas` in
+`project.yaml`): one `review_persona_<name>` per persona, and
+`applies_to: [personas]` on a file all of them share. They are read by the
+persona passes only, never as general review rules.
+
+```yaml
+repo_files:
+  review_persona_product-manager:
+    repo: "design_docs_repo"
+    path: "docs/review-personas/product-manager.md"
+    fallback: null
+  persona_report_format:               # any name: applies_to marks it as shared
+    repo: "design_docs_repo"
+    path: "docs/review-personas/output-format.md"
+    fallback: null
+    applies_to: [personas]
+    description: "The report format every persona writes in"
 ```
 
 ### components.yaml
