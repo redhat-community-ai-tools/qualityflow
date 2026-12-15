@@ -94,6 +94,14 @@ Enforced by `AuthMiddleware` in `ui.py` plus per-route dependencies
   in a layer is run. In auto-discovery (no routed project) the shallowest
   layer names the project, so only the ratchet and the allowlists hold there,
   and only `project.yaml` applies.
+- **Reviewer persona files are instructions.** With `review_personas` set, a
+  review hands each persona's file to a model as instructions, as it does the
+  team's review checklist (`stp_review_rules`). They come only from the default
+  branch of a repository the central config names: a repo layer can set neither
+  `review_personas` nor `repo_files`, and a persona entry takes no `fallback`
+  (that is read from the merged config dir, which a layer can add files to).
+  In a persona pass the reviewed document, the Jira text and the PR text stay
+  data, and the pass writes no file and posts nothing.
 
 ## Notable Hardening Already Done (Phase 0/1/2)
 

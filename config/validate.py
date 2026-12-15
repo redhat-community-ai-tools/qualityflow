@@ -142,7 +142,12 @@ def validate_project(project_dir: Path, schema: dict, defaults: dict) -> list[st
     #      with no file would silently review with one persona fewer.
     personas = project_data.get("review_personas")
     if personas is not None:
-        repo_files = (load_yaml(project_dir / "repositories.yaml") or {}).get("repo_files") or {}
+        # load_yaml hands back the YAML error, and the file or its repo_files may be
+        # a list: none of those has a persona's file, and none is a traceback here.
+        repos_doc = load_yaml(project_dir / "repositories.yaml")
+        repo_files = repos_doc.get("repo_files") if isinstance(repos_doc, dict) else None
+        if not isinstance(repo_files, dict):
+            repo_files = {}
         if not isinstance(personas, dict) or set(personas) - {"stp", "std"}:
             errors.append("  review_personas must be a mapping with stp and/or std, each a list of persona names")
         else:
@@ -161,6 +166,16 @@ def validate_project(project_dir: Path, schema: dict, defaults: dict) -> list[st
                     if not (isinstance(entry, dict) and entry.get("repo") and entry.get("path")):
                         errors.append(f"  review_personas.{doc}: '{n}' has no repositories.yaml repo_files entry "
                                       f"review_persona_{n} (repo + path)")
+                    elif not isinstance(repos_doc.get(entry["repo"]), dict):
+                        errors.append(f"  repo_files.review_persona_{n}: repo '{entry['repo']}' is not a repository "
+                                      "repositories.yaml declares")
+            # A persona is instructions to a model: it comes from its repo's default
+            # branch, or the persona does not run. A fallback is read from the config
+            # dir, which a repo layer (a checkout, possibly of a PR) can add files to.
+            for name, entry in repo_files.items():
+                if isinstance(entry, dict) and entry.get("fallback") and (
+                        str(name).startswith("review_persona_") or "personas" in (entry.get("applies_to") or [])):
+                    errors.append(f"  repo_files.{name}: a reviewer persona file takes no fallback")
             if any(isinstance(v, list) and v for v in personas.values()) and not merged_toggles.get("repo_files_fetch"):
                 errors.append("  review_personas needs feature_toggles.repo_files_fetch: true (persona files are fetched team files)")
 

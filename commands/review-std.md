@@ -193,7 +193,8 @@ Determine the verdict, over the dimension findings plus the persona defects from
 - **APPROVED_WITH_FINDINGS:** 0 critical findings, 1+ major or minor findings
 - **NEEDS_REVISION:** 1+ critical findings
 
-Determine confidence level:
+Determine confidence level (a configured reviewer persona that did not run, or ran with an
+input missing, caps it at MEDIUM):
 - **HIGH:** STD YAML valid, STP available, stub files present, pattern library available
 - **MEDIUM:** STD YAML valid and STP available, but stubs or pattern library missing
 - **LOW:** STD YAML valid but STP unavailable

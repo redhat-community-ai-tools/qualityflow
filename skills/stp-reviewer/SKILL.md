@@ -573,7 +573,8 @@ above. It runs one pass per persona file the team keeps in its repo and returns 
 - A persona that did not fully run caps confidence at MEDIUM.
 
 With no personas configured, skip this section: the report has no `## Persona Reviews`
-and is exactly what it was.
+and is exactly what it was. Skip it too in the PR fix loop (`/fix-pr`, pr-fix-agent), whose
+re-review checks its own fixes against the dimensions only.
 
 ---
 
@@ -658,6 +659,9 @@ person are not. This block supplements — never replaces — the human-readable
 | `HIGH` | Jira data available, all sections present, template comparison done, review rules `default_ratio <= 0.30` |
 | `MEDIUM` | Jira data incomplete, OR template unavailable, OR review rules `default_ratio <= 0.60` |
 | `LOW` | Jira data unavailable (content-only review), OR review rules `default_ratio > 0.60` |
+
+A configured reviewer persona that did not run, or ran with an input missing, caps the
+level at MEDIUM.
 
 When `review_rules._extraction_metadata.default_ratio > 0.50`, add to Confidence Notes:
 "Review precision reduced: {X}% of rules using generic defaults. Consider adding

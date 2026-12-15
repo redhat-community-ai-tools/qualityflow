@@ -58,9 +58,16 @@ When the review report has a `## Persona Reviews` section (the project configure
 - **Items waiting on a person** never enter the queue. A decision or a signature is not
   resolved by an edit: leave the document as it is for them, and copy them unchanged
   into the refinement log under "Waiting on a person".
-- **Re-review (Step 4.4):** re-run only the personas whose defects this iteration edited
-  for (persona-reviewer `only:`); the other personas' sections are carried over as they
-  are. A re-review does not pay again for a persona nothing was changed for.
+- **Re-review inside the loop (Step 4.4):** re-run only the personas whose defects this
+  iteration edited for (persona-reviewer `only:`); the other personas' sections are
+  carried over, marked as such. A rolled-back iteration takes its persona sections back
+  with it: restore them from the report as it was before that iteration.
+- **No verdict on an old reading (before Step 5).** When this run edited the document,
+  re-run every persona whose section was not produced on the document as it now is
+  (carried over, or produced before a rollback), then recompute the verdict and the
+  counts and save the report. The recorded verdict then rests on personas that read the
+  final text. What these last passes find is recorded, not fixed in this run: the next
+  Request changes addresses it.
 - Persona sections are not in the dimension baseline (Step 3): a persona has no PASS to
   protect.
 

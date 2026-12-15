@@ -41,6 +41,9 @@ review_personas:
   report is then exactly what it is without this skill: no section, no note.
 - A list of names is one stage. A list of lists is several stages, in order.
 - Otherwise run one pass per listed name, as below.
+- Never in the PR fix loop (`/fix-pr`, pr-fix-agent): its re-review checks the fixes it
+  made to review comments against the dimensions, and a persona's new finding must not
+  revert them.
 
 ## Input
 
@@ -265,6 +268,9 @@ Named by the personas above and not configured: {persona names, or omit this lin
 - **Named and not configured.** A persona hands some checks to other personas. When one
   of those is not in `review_personas`, it did not run and nobody made its checks: name
   it on the line under the table.
+- **The table** keeps its heading `## Persona Reviews` and its six columns as shown: the
+  dashboard reads them to tell the approver what is waiting on a person and which
+  personas did not run.
 - **`Status`** is one of `Ran`, `Ran, {n} more findings not shown (the persona's own
   limit)`, `Ran, input missing: {what}`, `Not applicable: {reason}`, `Not run:
   {reason}`, `Carried over (not re-run)`.
@@ -291,6 +297,12 @@ the status `Carried over (not re-run)` and its previous counts. Refine passes th
 personas whose defects it edited for, so a re-review does not pay for the personas it
 did not touch. A re-run persona of a later stage gets the earlier stages' sections as
 they now stand, carried over or new.
+
+A carried-over section is a reading of the document before the edit, so it is good for
+deciding whether to go on fixing, and not for a verdict that is recorded. Before refine
+records its verdict it runs every persona whose section is older than the document's
+last edit (carried over, or produced before a rollback) once on the final text. A report
+that carries a verdict never shows `Carried over`.
 
 ## Error handling
 

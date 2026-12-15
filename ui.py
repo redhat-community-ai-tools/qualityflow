@@ -2791,6 +2791,31 @@ def _extract_verdict_from_md(path: Path) -> str | None:
     return None
 
 
+def _persona_summary_from_md(path: Path) -> dict | None:
+    """What a review report's `## Persona Reviews` table leaves for a person:
+    the items waiting on a person, and the personas that did not run. None when
+    the report has no such section (no reviewer personas configured).
+
+    Only the summary table is read (up to the first persona's own heading): a
+    persona's report below it is in its team's format."""
+    try:
+        text = path.read_text()
+    except OSError:
+        return None
+    start = re.search(r"(?m)^## Persona Reviews[ \t]*$", text)
+    if not start:
+        return None
+    table = re.split(r"(?m)^#{2,3} ", text[start.end():], maxsplit=1)[0]
+    waiting = not_run = 0
+    for line in table.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) != 6 or cells[0].lower() == "persona" or not cells[0].strip(":- "):
+            continue  # not a row of the table, its header, or its divider
+        not_run += cells[1].lower().startswith("not run")
+        waiting += int(cells[5]) if cells[5].isdigit() else 0
+    return {"waiting_on_a_person": waiting, "not_run": not_run}
+
+
 def _find_test_files(jira_id: str, lang: str) -> list[Path]:
     """Generated test files for a ticket, across the layouts QF has shipped.
 
@@ -3062,6 +3087,12 @@ def _summarize_phases(state: dict, _jira_id: str) -> dict:
         usage = phase.get("usage")
         if isinstance(usage, dict) and usage.get("cost_usd") is not None:
             entry["usage"] = {"cost_usd": usage["cost_usd"]}
+        # Reviewer personas: a verdict can be APPROVED while a named person still
+        # owes a decision or a sign-off, so the card says so next to it.
+        if phase_name in ("stp", "std") and entry["verdict"] and not phase.get("review_stale"):
+            personas = _persona_summary_from_md(_artifact_path(_jira_id, f"{phase_name}_review"))
+            if personas and any(personas.values()):
+                entry["personas"] = personas
         duration = _phase_duration_seconds(phase)
         if duration is not None:
             entry["duration_seconds"] = duration

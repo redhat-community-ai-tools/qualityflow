@@ -203,7 +203,9 @@ review_personas:
 ```
 
 - Each name needs a `repo_files` entry `review_persona_<name>` in
-  `repositories.yaml`; a name without one fails validation. QualityFlow ships no
+  `repositories.yaml`, with a `repo` that file declares and a `path`; a name
+  without one fails validation. A persona file takes no `fallback`: it is
+  fetched from its repo's default branch, or the persona does not run. QualityFlow ships no
   persona, only a short example to copy:
   `templates/review-persona.example.md`.
 - A file every persona shares (the report format they write in, the team's
@@ -231,8 +233,12 @@ review_personas:
 - A persona often leaves some checks to another persona. Configure the ones it
   names, or those checks are not made: the report names any that is missing.
 - The passes run wherever the review runs, including the review `/stp-builder`
-  and `/std-builder` chain. A re-review inside refine re-runs only the personas
-  whose defects were edited for.
+  and `/std-builder` chain, and not in the PR fix loop (`/fix-pr`). A re-review
+  inside refine re-runs only the personas whose defects were edited for; before
+  refine records its verdict, every other persona reads the edited document
+  once, so a recorded verdict never rests on a reading from before the edit.
+- The dashboard's approve card shows, next to the verdict, how many items are
+  waiting on a person and how many personas did not run.
 - Persona files are fetched for a review or a refine only, and only the personas
   listed for that document: a generation run does not load them.
 - Off unless set: with no `review_personas` a review is exactly what it was.

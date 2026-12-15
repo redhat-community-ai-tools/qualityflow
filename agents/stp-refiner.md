@@ -99,6 +99,8 @@ For each iteration:
 Persona findings (a `## Persona Reviews` section in the review report): a persona's
 defects are fixed like any finding. What waits on a person (a decision, a sign-off) is
 never edited for; copy it unchanged into the refinement log under "Waiting on a person".
+Before the final verdict is recorded, every persona whose section is older than the last
+edit reads the document once more (see the persona-reviewer skill, "Re-running").
 
 With `--address-findings`, "APPROVED" in the stop rule means 0 critical AND 0 major
 AND every `Human reviewer` item applied or not applied (MINORs are not targeted).
