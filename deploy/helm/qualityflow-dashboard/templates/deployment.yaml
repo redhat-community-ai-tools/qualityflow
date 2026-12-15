@@ -185,7 +185,9 @@ spec:
         - name: run-{{ add $i 1 }}
           image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag | default $.Chart.AppVersion }}"
           imagePullPolicy: {{ $.Values.image.pullPolicy }}
-          command: ["python", "run_agent.py", "--port", "{{ add (int $.Values.runner.containers.basePort) $i }}"]
+          # -s: no user site-packages. HOME is the run's to write, and a .pth file
+          # left there would otherwise run inside the agent when it next starts.
+          command: ["python", "-s", "run_agent.py", "--port", "{{ add (int $.Values.runner.containers.basePort) $i }}"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -198,7 +200,7 @@ spec:
             - name: QF_RUN_AGENT_TOKEN
               valueFrom: {secretKeyRef: {name: {{ include "qualityflow-dashboard.secretName" $ }}, key: QF_RUN_AGENT_TOKEN}}
             - {name: HOME, value: /tmp/home}
-            - {name: QF_RUN_SCRATCH_DIRS, value: /tmp}
+            - {name: QF_RUN_SCRATCH_DIRS, value: "/tmp:/dev/shm"}
           resources:
             {{- toYaml ($.Values.runner.containers.resources | default $.Values.resources) | nindent 12 }}
           volumeMounts:
@@ -211,6 +213,9 @@ spec:
               mountPath: /repos
             - name: run-{{ add $i 1 }}-tmp
               mountPath: /tmp
+            # Its own, not the one the pod's containers share.
+            - name: run-{{ add $i 1 }}-shm
+              mountPath: /dev/shm
         {{- end }}
         {{- if .Values.auth.openshiftLogin.enabled }}
         - name: oauth-proxy
@@ -273,6 +278,8 @@ spec:
         {{- range $i := until $rc }}
         - name: run-{{ add $i 1 }}-tmp
           emptyDir: {}
+        - name: run-{{ add $i 1 }}-shm
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}
         {{- end }}
         # What automounting gives a container, for the ones that still get it.
         - name: sa-token

@@ -99,7 +99,9 @@ def _ask(port: int, method: str, path: str, body=None, timeout: float = 10):
         conn.request("GET", "/hello?nonce=" + mine)
         hello = json.loads(conn.getresponse().read())
         theirs = str(hello.get("nonce") or "") if isinstance(hello, dict) else ""
-        if not theirs or not hmac.compare_digest(str(hello.get("proof") or ""), _proof("agent", port, mine, theirs)):
+        proof = str(hello.get("proof") or "") if theirs else ""
+        # isascii: compare_digest raises on any other string, and the string is whatever answered.
+        if not proof.isascii() or not hmac.compare_digest(proof, _proof("agent", port, mine, theirs)):
             raise ConnectionError(f"what answers on port {port} is not the run agent")
         data = b"" if body is None else json.dumps(body).encode()
         conn.sock.settimeout(timeout)
@@ -111,6 +113,11 @@ def _ask(port: int, method: str, path: str, body=None, timeout: float = 10):
         if resp.status != 200:
             raise _Refused(f"HTTP {resp.status}")
         return payload
+    except http.client.HTTPException as e:
+        if isinstance(e, OSError):  # RemoteDisconnected: the callers expect it as it is
+            raise
+        # Bytes that are not HTTP, or an answer cut off half way: the same as no answer.
+        raise ConnectionError(f"no HTTP answer on port {port} ({type(e).__name__})") from e
     finally:
         conn.close()
 
@@ -229,19 +236,34 @@ def _clean_up() -> None:
 
     Processes are swept only as PID 1, which a run container's agent is: there
     /proc lists that container's processes and nothing else. Anywhere else (a
-    laptop, a test) every process in /proc is somebody else's."""
-    if os.getpid() == 1:
-        for entry in os.listdir("/proc"):
-            if entry.isdigit() and int(entry) != 1:
-                try:
-                    os.kill(int(entry), signal.SIGKILL)
-                except OSError:
+    laptop, a test) every process in /proc is somebody else's.
+
+    The sweep is one signal to all of them at once (kill -1), not one per PID
+    read from /proc: a process that keeps forking is always one PID ahead of
+    that list, and would be there to read the next run's environment. It is
+    sent only by a PID 1 that has no parent, which is true of a container's
+    first process and of nothing on a laptop: there the same call would end
+    every process the user owns."""
+    if os.getpid() == 1 and os.getppid() == 0:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                os.kill(-1, signal.SIGKILL)
+            except OSError:
+                pass  # nothing else is running
+            try:
+                while os.waitpid(-1, os.WNOHANG)[0]:
                     pass
-        try:
-            while os.waitpid(-1, os.WNOHANG)[0]:
+            except ChildProcessError:
                 pass
-        except ChildProcessError:
-            pass
+            if not any(e.isdigit() and e != "1" for e in os.listdir("/proc")):
+                break
+            if time.monotonic() > deadline:
+                # Something will not die. Ending PID 1 ends the container and all in it;
+                # the restarted agent cleans the files before it takes a run.
+                print("run agent: a process outlived the clean-up; restarting the container", file=sys.stderr)
+                os._exit(1)
+            time.sleep(0.02)
     for scratch in filter(None, os.environ.get("QF_RUN_SCRATCH_DIRS", "").split(":")):
         try:
             entries = list(os.scandir(scratch))
@@ -288,7 +310,8 @@ class _Handler(BaseHTTPRequestHandler):
         nonce, self._nonce = self._nonce, ""
         expected = _proof("dashboard", self.server.server_address[1], nonce, self.command, self.path,
                           hashlib.sha256(body).hexdigest())
-        if nonce and hmac.compare_digest(self.headers.get(_HEADER, ""), expected):
+        proof = self.headers.get(_HEADER, "")
+        if nonce and proof.isascii() and hmac.compare_digest(proof, expected):
             return True
         self._send(401, {"error": "this port takes runs from the dashboard only"})
         return False
@@ -363,7 +386,10 @@ def serve(port: int) -> None:
     if not _TOKEN:
         sys.exit("QF_RUN_AGENT_TOKEN is not set: refusing to take runs from anyone on localhost.")
     _seal()
-    _make_home()
+    # Before it listens, not only after a run: a restarted container keeps its
+    # /tmp volume, and a run can end this process (SIGTERM, an OOM kill) before
+    # the clean-up that follows it. What that run left would meet the next one.
+    _clean_up()
     os.environ.setdefault("QF_RUNNER", "cli")  # being a run agent is the opt-in the gate asks for
     if os.access(pipeline_runner.ROOT / "pipeline_runner.py", os.W_OK):
         print("warning: this container's code is writable, so a run could change what the next run "
