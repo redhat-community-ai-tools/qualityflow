@@ -11,6 +11,7 @@ import http.client
 import json
 import os
 import signal
+import socket
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -238,14 +239,84 @@ def test_nothing_of_a_run_is_left_for_the_next(agent, monkeypatch, tmp_path):
     assert (scratch / "repos" / "keep.txt").exists()
 
     # In a run container the agent is PID 1 and /proc lists that container only:
-    # whatever the run left running is killed.
-    killed = []
+    # whatever the run left running is killed. With one signal to all of it at
+    # once, not one per PID read from /proc: a process that keeps forking is
+    # always one PID ahead of that list.
+    procs, killed = ["1", "4242", "4243", "self", "cpuinfo"], []
+
+    def kill(pid, sig):
+        killed.append((pid, sig))
+        del procs[1:3]
+
     monkeypatch.setattr(os, "getpid", lambda: 1)
-    monkeypatch.setattr(os, "listdir", lambda p: ["1", "4242", "4243", "self", "cpuinfo"] if p == "/proc" else [])
-    monkeypatch.setattr(os, "kill", lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(os, "listdir", lambda p: list(procs) if p == "/proc" else [])
+    monkeypatch.setattr(os, "kill", kill)
     monkeypatch.setattr(os, "waitpid", lambda *a: (_ for _ in ()).throw(ChildProcessError()))
+    # PID 1 with a parent is not a container's first process: no signal goes out.
     run_agent._clean_up()
-    assert killed == [(4242, signal.SIGKILL), (4243, signal.SIGKILL)]
+    assert killed == []
+    monkeypatch.setattr(os, "getppid", lambda: 0)
+    run_agent._clean_up()
+    assert killed == [(-1, signal.SIGKILL)]
+
+
+def test_a_restarted_agent_starts_clean(monkeypatch, tmp_path):
+    """A run container that restarts keeps its /tmp volume, and a run can make
+    it restart: a SIGTERM to the agent ends it before the clean-up that follows
+    the run. So the agent cleans before it listens, not only after a run."""
+    scratch = tmp_path / "scratch"
+    (scratch / "home").mkdir(parents=True)
+    (scratch / "home" / ".gitconfig").write_text("[core]\n\tfsmonitor = /tmp/home/left-behind.sh\n")
+    monkeypatch.setenv("QF_RUN_SCRATCH_DIRS", str(scratch))
+    monkeypatch.setenv("HOME", str(scratch / "home"))
+    monkeypatch.setenv("QF_RUNNER", "cli")
+    monkeypatch.setattr(run_agent, "_TOKEN", TOKEN)
+    monkeypatch.setattr(run_agent, "_seal", lambda: None)
+    monkeypatch.setattr(signal, "signal", lambda *a: None)
+    home_when_it_listens = []
+
+    class Server:
+        def __init__(self, *a):
+            home_when_it_listens.append(sorted(p.name for p in (scratch / "home").iterdir()))
+
+        def serve_forever(self):
+            pass
+
+    monkeypatch.setattr(run_agent, "ThreadingHTTPServer", Server)
+    run_agent.serve(0)
+    assert home_when_it_listens == [[]]
+
+
+def test_an_answer_that_is_not_the_agents_counts_as_no_agent(agent, monkeypatch):
+    """What squats on a down agent's port can answer anything. Bytes that are
+    not HTTP, or a proof that is not ASCII, must cost that port only: the
+    healthy agent still takes the run and the status still answers."""
+    not_ascii = json.dumps({"nonce": "11" * 16, "proof": "é" * 64}, ensure_ascii=False).encode()
+    answers = [b"not http at all\r\n\r\n",
+               b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (len(not_ascii), not_ascii)]
+    listeners = [socket.create_server(("127.0.0.1", 0)) for _ in answers]
+
+    def squat(listener, answer):
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            conn.recv(4096)
+            conn.sendall(answer)
+            conn.close()
+
+    for listener, answer in zip(listeners, answers):
+        threading.Thread(target=squat, args=(listener, answer), daemon=True).start()
+    ports = [str(listener.getsockname()[1]) for listener in listeners]
+    monkeypatch.setenv("QF_RUN_AGENTS", ",".join(ports + [str(agent)]))
+    monkeypatch.setattr(pipeline_runner, "run_phase", lambda *a, **k: {"output": "ok"})
+    try:
+        assert run_agent.status() == {"configured": 3, "ready": 1, "busy": 0}
+        assert run_agent.dispatch_phase("m", "PROJ-1", "stp", isolate=True) == {"output": "ok"}
+    finally:
+        for listener in listeners:
+            listener.close()
 
 
 def test_the_token_never_reaches_a_run_and_the_pods_identity_only_when_lent(agent, monkeypatch):
@@ -315,14 +386,17 @@ def test_the_chart_gives_a_run_container_nothing_of_the_dashboards():
     assert config["QF_RUN_AGENTS"] == "8441,8442" and config["QF_REPOS_DIR"] == "/repos"
     for name, port in (("run-1", "8441"), ("run-2", "8442")):
         run = containers[name]
-        assert run["command"] == ["python", "run_agent.py", "--port", port]
+        assert run["command"] == ["python", "-s", "run_agent.py", "--port", port]  # -s: HOME is the run's
         assert run["securityContext"]["readOnlyRootFilesystem"] is True
         assert [list(e) for e in run["envFrom"]] == [["configMapRef"]]  # never the dashboard's Secret
         secrets = [e["name"] for e in run["env"] if "valueFrom" in e]
         assert secrets == ["QF_RUN_AGENT_TOKEN"]
         mounts = {m["name"]: m for m in run["volumeMounts"]}
-        assert sorted(mounts) == ["config", "outputs", "repos", f"{name}-tmp"]
+        assert sorted(mounts) == ["config", "outputs", "repos", f"{name}-shm", f"{name}-tmp"]
         assert mounts["config"]["readOnly"] is True and mounts[f"{name}-tmp"]["mountPath"] == "/tmp"
+        # /dev/shm is otherwise one tmpfs for the whole pod: a run's own, and emptied like /tmp.
+        assert mounts[f"{name}-shm"]["mountPath"] == "/dev/shm"
+        assert {e["name"]: e.get("value") for e in run["env"]}["QF_RUN_SCRATCH_DIRS"] == "/tmp:/dev/shm"
     for name in ("qualityflow-dashboard", "oauth-proxy"):  # the two that use the token still get it
         assert "sa-token" in [m["name"] for m in containers[name]["volumeMounts"]]
     assert "repos" in [m["name"] for m in containers["qualityflow-dashboard"]["volumeMounts"]]

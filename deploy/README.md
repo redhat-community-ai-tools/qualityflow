@@ -227,7 +227,10 @@ container. N is how many runs can go at once.
 How it works: each run container starts one process, the run agent (`run_agent.py`), which
 listens on localhost. The dashboard hands it a run with the clicking member's credentials;
 the agent executes the same `pipeline_runner.run_phase` the dashboard would, then kills
-whatever the run left running and empties `/tmp` (which holds `HOME`). Only the dashboard
+whatever the run left running (every process in the container at once, so one that keeps
+forking cannot stay ahead) and empties `/tmp` (which holds `HOME`) and its own `/dev/shm`.
+It does the same before it takes its first run, because a container that restarts keeps
+its `/tmp`, and a run can make it restart. Only the dashboard
 can start a run there: it and the agents share `QF_RUN_AGENT_TOKEN`, which the chart
 generates and which never reaches a run. The token is never sent either. Every container
 in a pod shares localhost, so a run could listen on the port of a run container that is
