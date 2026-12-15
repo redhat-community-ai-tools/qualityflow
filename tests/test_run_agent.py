@@ -260,7 +260,7 @@ def test_nothing_of_a_run_is_left_for_the_next(agent, monkeypatch, tmp_path):
     assert killed == [(-1, signal.SIGKILL)]
 
 
-def test_a_restarted_agent_starts_clean(monkeypatch, tmp_path):
+def test_a_restarted_agent_starts_clean(monkeypatch, tmp_path, capsys):
     """A run container that restarts keeps its /tmp volume, and a run can make
     it restart: a SIGTERM to the agent ends it before the clean-up that follows
     the run. So the agent cleans before it listens, not only after a run."""
@@ -285,6 +285,17 @@ def test_a_restarted_agent_starts_clean(monkeypatch, tmp_path):
     monkeypatch.setattr(run_agent, "ThreadingHTTPServer", Server)
     run_agent.serve(0)
     assert home_when_it_listens == [[]]
+    # Its first log lines say whether it ends what a run leaves running, so that is
+    # readable from outside a pod nobody can open a shell in.
+    monkeypatch.setattr(sys, "platform", "linux")
+    run_agent.serve(0)
+    err = capsys.readouterr().err
+    assert "not its container's first process" in err and "ends leftover processes" not in err
+    monkeypatch.setattr(run_agent, "_first_process", lambda: True)
+    monkeypatch.setattr(run_agent, "_clean_up", lambda: None)
+    run_agent.serve(0)
+    err = capsys.readouterr().err
+    assert "not its container's first process" not in err and "ends leftover processes after each run" in err
 
 
 def test_an_answer_that_is_not_the_agents_counts_as_no_agent(agent, monkeypatch):

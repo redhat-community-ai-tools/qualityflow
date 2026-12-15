@@ -229,6 +229,13 @@ def _seal() -> None:
             raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE) failed")
 
 
+def _first_process() -> bool:
+    """Is this the first process of a container? PID 1 with no parent: true of a
+    container's command and of nothing on a laptop. Only then does /proc list this
+    container's processes alone, and only then are they this agent's to end."""
+    return os.getpid() == 1 and os.getppid() == 0
+
+
 def _clean_up() -> None:
     """Leave nothing of the finished run for the next one: no process, and no
     file in the scratch directories (QF_RUN_SCRATCH_DIRS, ':'-separated; the
@@ -244,7 +251,7 @@ def _clean_up() -> None:
     sent only by a PID 1 that has no parent, which is true of a container's
     first process and of nothing on a laptop: there the same call would end
     every process the user owns."""
-    if os.getpid() == 1 and os.getppid() == 0:
+    if _first_process():
         deadline = time.monotonic() + 30
         while True:
             try:
@@ -394,10 +401,16 @@ def serve(port: int) -> None:
     if os.access(pipeline_runner.ROOT / "pipeline_runner.py", os.W_OK):
         print("warning: this container's code is writable, so a run could change what the next run "
               "executes. Give run containers a read-only root filesystem.", file=sys.stderr)
+    sweeps = _first_process()
+    if sys.platform.startswith("linux") and not sweeps:
+        # A shell or an init wrapped around the command, or a shared process namespace.
+        print("warning: this agent is not its container's first process, so what a run leaves running "
+              "is not ended. Make run_agent.py the container's command.", file=sys.stderr)
     server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     server.daemon_threads = True
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())
-    print(f"run agent listening on 127.0.0.1:{port}", file=sys.stderr)
+    print(f"run agent listening on 127.0.0.1:{port}"
+          + (", ends leftover processes after each run" if sweeps else ""), file=sys.stderr)
     server.serve_forever()
 
 
