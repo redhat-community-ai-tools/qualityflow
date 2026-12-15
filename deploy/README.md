@@ -253,6 +253,13 @@ reading another run's credentials directly; they do not stop this indirect way. 
 it takes checkouts a run cannot write (a private copy per run) or a volume per run (a
 Kubernetes Job per run).
 
+How much memory: give a run container what the dashboard had for runs. Measured on a
+project with large Go repos: a review peaked near 0.9 GB, and generating an STP, which
+starts the language servers, peaked at 5.8 GB with their caches warm. With a 6Gi limit
+the first, cold run was killed part way (the container restarts with exit code 137; the
+dashboard says the run container stopped and to run the step again); the chart's default
+is the dashboard's own limit, 8Gi.
+
 What it costs: each run container reserves its own memory, and a run starts from an empty
 `HOME`, so a tool that caches there is fetched again on every run (the Jira MCP server
 that `uvx` downloads, for one). Go's build and language-server caches are kept next to
