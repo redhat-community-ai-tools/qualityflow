@@ -59,6 +59,7 @@ validation:
       - design_docs_repo
       - repo_files
       - primary_repo.verify       # {env, args}: what the repo's CI sets to collect offline (/generate-tests)
+      - primary_repo.tests_only   # true: this repo holds only the test suite, so its PRs are tests, not product changes
       - config_sources            # repo config layers: {order, nested, exclude, allow_sensitive, layer_repo_orgs, allow_ref_from_layers}; see config_layers below
 
   components_yaml:

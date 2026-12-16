@@ -12,6 +12,7 @@ primary_repo:
   language: "go"                         # Primary language: go, python, etc.
   build_system: "make"                   # Build system: make, bazel, cargo, etc.
   build_command: "make test"             # Command to run tests
+  # tests_only: true                     # this repo holds only the test suite: its PRs are tests, not product changes
   # verify:                              # optional: what this repo's CI sets to
   #   env: {MY_SUITE_ARCH: amd64}        # collect tests offline (see config/README.md)
   #   args: ["--tc-file=tests/config.py"]
