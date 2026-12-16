@@ -26,6 +26,7 @@ skills:
   - review-rules-extractor
   - std-reviewer
   - stp-reviewer
+  - persona-reviewer
   - test-generator
 ---
 
@@ -291,7 +292,8 @@ Review the generated STP against QE quality standards.
 
 1. Read the STP from `outputs/{JIRA_ID}/stp/{JIRA_ID}_test_plan.md`
 2. Apply **review-rules-extractor** to load project-specific review rules
-3. Apply **stp-reviewer** skill (7 review dimensions)
+3. Apply **stp-reviewer** skill (7 review dimensions); with `review_personas.stp` configured it
+   also applies **persona-reviewer**, one pass per reviewer persona in the team's repo
 4. Write review report to `outputs/{JIRA_ID}/reviews/{JIRA_ID}_stp_review.md`
 
 If the review has 0 critical and 0 major findings, skip to Stage 4.
@@ -333,7 +335,8 @@ outputs/{JIRA_ID}/std/python-tests/test_*_stubs.py
 Review the STD for traceability and code generation readiness.
 
 1. Read the STD YAML and stub files
-2. Apply **std-reviewer** skill (6 review dimensions)
+2. Apply **std-reviewer** skill (6 review dimensions); with `review_personas.std` configured it
+   also applies **persona-reviewer**
 3. Write review report to `outputs/{JIRA_ID}/reviews/{JIRA_ID}_std_review.md`
 
 ### Stage 6: STD Refiner

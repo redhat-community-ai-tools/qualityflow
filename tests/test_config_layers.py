@@ -361,7 +361,8 @@ def test_pii_exceptions_need_the_central_opt_in(qf, tmp_path):
     assert merged["allowed_product_names"] == ["MyProduct"]
 
 
-@pytest.mark.parametrize("key", ["display_name", "review_sla", "model_policy", "stakeholders", "approval_gates"])
+@pytest.mark.parametrize("key", ["display_name", "review_sla", "model_policy", "stakeholders", "approval_gates",
+                                 "review_personas"])  # each persona is a model call: central decides
 def test_denied_project_keys_are_errors(qf, tmp_path, key):
     layer(tmp_path / "primary_repo", {key: {"x": 1}})
     out = resolve(qf, environ=env(tmp_path))

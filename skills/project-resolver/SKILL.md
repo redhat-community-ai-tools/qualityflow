@@ -173,6 +173,14 @@ For each entry in repo_files:
 **Parallel fetching:** All repo_files entries are independent — fetch them in
 parallel (multiple `mcp__github__get_file_contents` calls in one message).
 
+**Reviewer persona files are fetched for reviews only.** Entries named
+`review_persona_<name>`, and entries marked `applies_to: [personas]`, are read by the
+persona-reviewer skill and nothing else. Fetch them only when the command being run
+is a review or a refine (`review-stp`, `review-std`, `refine-stp`, `refine-std`) and
+`review_personas` lists a name for that document; fetch only the personas listed.
+For every other command leave them out of `repo_rules`: a generation run never
+reads them.
+
 Attach the result as `project_context.repo_rules` (the script emits `repo_rules: {}`
 as the placeholder).
 
@@ -319,6 +327,7 @@ project_context:
     product_name: "{from project.yaml, default display_name}"
     platform_name: "{from project.yaml, default 'N/A'}"
     current_version: "{from project.yaml, default 'N/A'}"
+  review_personas: {}             # project.yaml review_personas: {stp: [names], std: [names]}; empty = no persona pass
   repo_rules: {}                  # populated by Step 2 when repo_files_fetch is true
   codeowners: []                  # design_docs_repo CODEOWNERS, populated by Step 2
 ```
@@ -367,6 +376,7 @@ and is used in output paths, test IDs, and all downstream processing.
 | stp-generator | `stp_template`, `stp_guide`, `stp_review_rules`, `testing_tiers` — the team's own rules for the document, applied while writing; they win over the generator's defaults |
 | stp-reviewer | `stp_template`, `stp_guide`, `testing_tiers`, `stp_review_rules` — review against official docs and the team's own review checklist |
 | stp-generator, stp-reviewer | any other entry whose `repo_files` config has `applies_to: [stp]` — extra team guidance, on the subject its `description` names |
+| persona-reviewer | `review_persona_<name>` for each name in `project_context.review_personas`, and every entry marked `applies_to: [personas]` — the team's reviewer personas and the files they share |
 | std-generator | `std_format`, `agents_rules` — STD format rules + coding standards |
 | stub-generator | `std_format`, `agents_rules` — PSE format + stub conventions |
 | test-generator | `agents_rules` — fixture, marker, and code pattern rules |

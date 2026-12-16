@@ -7,6 +7,7 @@ skills:
   - project-resolver
   - review-rules-extractor
   - stp-reviewer
+  - persona-reviewer
   - pr-analyzer
   - jira-parser
   - output-validator
@@ -109,6 +110,11 @@ Review across 7 weighted dimensions:
 
 Every finding must include `remediation` (how to fix) and `actionable` (boolean)
 fields so the refine loop can act on them automatically.
+
+When `project_context.review_personas.stp` lists names, the skill also applies the
+**persona-reviewer** skill: one pass per reviewer persona the team keeps in its repo, run
+one after another here. Their defects count toward the verdict; what waits on a
+person (a decision, a sign-off) is listed and not counted, with `actionable: false`.
 
 ### Step 6: Save Review Report
 

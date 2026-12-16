@@ -137,6 +137,10 @@ language, no fixture names; the STP link, or the RFE/Jira link when there is no 
 the module, class or test docstring, keyed `STP:` / `Jira:` even where a fetched guide's
 examples write `STP Reference:`.
 
+`review_persona_<name>` entries, and entries marked `applies_to: [personas]`, are the
+team's reviewer personas and the files they share. They belong to the persona passes
+(see Reviewer Personas below): do not apply them in the dimensions.
+
 ## Output
 
 Review report written to `outputs/{JIRA_ID}/reviews/{JIRA_ID}_std_review.md`.
@@ -517,6 +521,26 @@ checks).
 
 ---
 
+## Reviewer Personas
+
+When `project_context.review_personas.std` lists at least one name, apply the
+**persona-reviewer** skill after the dimensions and before writing the report, with
+`document: std`, the STD YAML and stub paths, the source STP, and the findings above. It
+runs one pass per persona file the team keeps in its repo and returns a
+`## Persona Reviews` section, defect counts and recommendation lines.
+
+- Add its defect counts to this review's: the verdict, the Summary table and the
+  machine-readable block cover the dimension findings **plus** the persona defects.
+- Its *waiting on a person* items are not findings and change no count.
+- A persona that did not fully run caps confidence at MEDIUM.
+
+With no personas configured, skip this section: the report has no `## Persona Reviews`
+and is exactly what it was. Nothing in it, or in the run's output, mentions personas:
+no summary line, no "0 of 0", no Confidence Notes row. Skip it too in the PR fix loop (`/fix-pr`, pr-fix-agent), whose
+re-review checks its own fixes against the dimensions only.
+
+---
+
 ## Review Report Format
 
 Markdown with these sections, in order:
@@ -536,8 +560,12 @@ Markdown with these sections, in order:
    Status (PASS/WARN/FAIL, or n/a where Dimension 3 does not apply)`. Dim 4:
    per-scenario table `Scenario | Setup | Execution | Cleanup | Assertions | Status`.
    Dim 5: findings per stub file, split Go/Python. Others: findings prose.
+   With reviewer personas configured, `## Persona Reviews` follows here (the
+   persona-reviewer skill's section), and the Summary table gains a row
+   `Persona defects (included in the counts)`.
 6. `## Recommendations` — numbered, severity-ordered, each prefixed
    **[CRITICAL]**/**[MAJOR]**/**[MINOR]**.
+   A persona's defect also carries its persona: `**[MAJOR] [developer]**`.
 7. `## Confidence Notes` — factor table (STD YAML parseable; STP available; Go stubs
    present; Python stubs present; pattern library available; all scenarios reviewed;
    review rules loaded — YES/NO each) + confidence rationale.
@@ -580,7 +608,8 @@ minor_count: N
 ```
 
 Exactly these four keys; `verdict` is one of the three values; counts are integers
-matching the Summary table. This block supplements — never replaces — the human-readable
+matching the Summary table. Persona defects are in the counts; items waiting on a
+person are not. This block supplements — never replaces — the human-readable
 `## Verdict:` line and does not change verdict semantics.
 
 ---
@@ -602,6 +631,9 @@ matching the Summary table. This block supplements — never replaces — the hu
 | `HIGH` | STD YAML valid, STP available, stubs present, pattern library available, all 7 dimensions reviewed, review rules `default_ratio <= 0.30` |
 | `MEDIUM` | STD YAML valid and STP available, but stubs or pattern library missing, OR review rules `default_ratio <= 0.60` |
 | `LOW` | STD YAML valid but STP unavailable (STD-only review), OR review rules `default_ratio > 0.60` |
+
+A configured reviewer persona that did not run, or ran with an input missing, caps the
+level at MEDIUM.
 
 When `review_rules._extraction_metadata.default_ratio > 0.50`, add to Confidence Notes:
 "Review precision reduced: {X}% of rules using generic defaults. Consider adding

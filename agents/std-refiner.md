@@ -7,6 +7,7 @@ skills:
   - project-resolver
   - review-rules-extractor
   - std-reviewer
+  - persona-reviewer
   - output-validator
 ---
 
@@ -85,9 +86,18 @@ For each iteration:
 1. Select every unfixed dimension group (CRITICAL first) — one pass, one re-review
 2. Apply all groups' edits to STD YAML and/or stub files
 3. Validate structure (YAML parse, stub syntax)
-4. Re-run review via std-reviewer skill
+4. Re-run review via std-reviewer skill (with reviewer personas configured, re-run only
+   the personas whose defects were edited for: persona-reviewer `only:`)
 5. Measure improvement (finding count delta)
 6. Stop if: APPROVED, max iterations, or an iteration with no improvement
+
+Persona findings (a `## Persona Reviews` section in the review report): a persona's
+defects are fixed like any finding. What waits on a person (a decision, a sign-off) is
+never edited for; copy it into the refinement log under "Waiting on a person", one line
+each. A finding whose fix would choose the answer to one of those items is not fixed
+either: it stays open and counted, and is logged under "Not applied" with the role.
+Before the final verdict is recorded, every persona whose section is older than the last
+edit reads the document once more (see the persona-reviewer skill, "Re-running").
 
 With `--address-findings`, "APPROVED" in the stop rule means 0 critical AND 0 major
 AND every `Human reviewer` item applied or not applied (MINORs are not targeted).

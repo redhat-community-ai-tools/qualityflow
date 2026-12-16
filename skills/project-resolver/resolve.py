@@ -297,6 +297,9 @@ def main():
         "scenario_tiers": project.get("scenario_tiers") or [],
         # pytest marks every Python STD stub carries as a decorator, e.g. [manual].
         "stub_marks": project.get("stub_marks") or [],
+        # Reviewer personas per document ({stp: [...], std: [...]}); each name is the
+        # team file repo_rules.review_persona_<name>. See the persona-reviewer skill.
+        "review_personas": project.get("review_personas") or {},
         # Populated by the caller when feature_toggles.repo_files_fetch is true
         # (MCP fetch step in SKILL.md — not reachable from this script).
         "repo_rules": {},

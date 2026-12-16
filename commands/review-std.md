@@ -2,7 +2,7 @@
 name: review-std
 description: Review a generated STD (YAML + test stubs) for traceability, pattern correctness, and code readiness
 argument-hint: <JIRA-ID>
-allowed-tools: Read, Write, Edit, Glob, Grep, Skill
+allowed-tools: Read, Write, Edit, Task, Glob, Grep, Skill
 ---
 
 # Review STD for $ARGUMENTS
@@ -170,16 +170,32 @@ Perform the review across all 7 dimensions:
 5. **PSE Docstring Quality** — Preconditions/Steps/Expected in stub files (if stubs available)
 6. **Code Generation Readiness** — Variables, imports, code structure validity
 
+### Step 5.5: Reviewer Personas (only when configured)
+
+If `project_context.review_personas.std` lists at least one name, apply the
+**persona-reviewer** skill now, after the dimensions and before the report: one pass per
+persona file the team keeps in its repo (`repo_rules.review_persona_<name>`), each in
+its own subagent where the Task tool is available, otherwise one after another here.
+
+It returns a `## Persona Reviews` section, the personas' defect counts and their
+recommendation lines. Step 6 counts those defects with the dimension findings. Items
+*waiting on a person* (a decision or a sign-off only a named role can give) are listed
+in that section and counted nowhere.
+
+If the list is empty or absent, skip this step: nothing about the review changes, and
+neither the report nor the run's output mentions personas.
+
 ### Step 6: Generate Review Report
 
 Generate the structured review report per the std-reviewer skill's output format.
 
-Determine the verdict:
+Determine the verdict, over the dimension findings plus the persona defects from Step 5.5:
 - **APPROVED:** 0 critical findings, 0 major findings
 - **APPROVED_WITH_FINDINGS:** 0 critical findings, 1+ major or minor findings
 - **NEEDS_REVISION:** 1+ critical findings
 
-Determine confidence level:
+Determine confidence level (a configured reviewer persona that did not run, or ran with an
+input missing, caps it at MEDIUM):
 - **HIGH:** STD YAML valid, STP available, stub files present, pattern library available
 - **MEDIUM:** STD YAML valid and STP available, but stubs or pattern library missing
 - **LOW:** STD YAML valid but STP unavailable
@@ -230,6 +246,7 @@ Verdict: {APPROVED | APPROVED_WITH_FINDINGS | NEEDS_REVISION}
 Confidence: {HIGH | MEDIUM | LOW}
 
 Findings: {X} critical, {Y} major, {Z} minor
+{If personas ran:} Personas: {n} of {configured} ran, {W} items waiting on a person
 
 Reviewed:
   STD YAML:      outputs/{JIRA_ID}/std/{JIRA_ID}_test_description.yaml
@@ -332,6 +349,9 @@ User: /review-std {JIRA_ID}
   |
   v
 5. Invoke std-reviewer skill (7 dimensions)
+  |
+  v
+5.5 Reviewer personas, when configured: persona-reviewer (one pass per team persona)
   |
   v
 6. Generate and save review report:

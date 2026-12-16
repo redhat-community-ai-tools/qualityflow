@@ -5633,6 +5633,11 @@ EOF</code></pre>
             if (vs) parts.push('<span class="verdict-badge font-bold ' + (stale ? 'text-qf-muted' : vs.text) + '">' +
                 escapeHtml(vs.label) + (stale ? ' (before edit)' : '') + '</span>');
             if (f && !stale) parts.push('<span class="text-qf-muted">' + (f.critical || 0) + ' critical · ' + (f.major || 0) + ' major · ' + (f.minor || 0) + ' minor</span>');
+            // Reviewer personas: what the verdict does not count, and a person still owes.
+            var ps = stale ? null : phase.personas;
+            if (ps && ps.waiting_on_a_person) parts.push('<span class="text-qf-yellow">' + ps.waiting_on_a_person + ' waiting on a person</span>');
+            if (ps && ps.not_run) parts.push('<span class="text-qf-yellow">' + ps.not_run + (ps.not_run === 1 ? ' persona' : ' personas') + ' not run</span>');
+            if (ps && ps.input_missing) parts.push('<span class="text-qf-yellow">' + ps.input_missing + (ps.input_missing === 1 ? ' persona' : ' personas') + ' missing an input</span>');
             var age = _relAge(phase.refined_ts);
             if (age) parts.push('<span class="text-qf-muted">Refined ' + age + ' ago</span>');
             var staleAge = _relAge(phase.edited_ts);

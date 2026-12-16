@@ -55,6 +55,18 @@ primary_repo:
 #     fallback: null
 #     applies_to: [stp]
 #     description: "What an STP must cover at each maturity phase"
+#   # A reviewer persona named in project.yaml review_personas, and a file
+#   # every persona shares.
+#   review_persona_developer:
+#     repo: "design_docs_repo"
+#     path: "docs/review-personas/developer.md"
+#     fallback: null
+#   persona_report_format:
+#     repo: "design_docs_repo"
+#     path: "docs/review-personas/output-format.md"
+#     fallback: null
+#     applies_to: [personas]
+#     description: "The report format every persona writes in"
 
 pr_url_patterns:
   - "https://github.com/{org}/{repo}/pull/{number}"
