@@ -102,10 +102,13 @@ def test_child_pr_links_are_capped_and_test_and_plan_prs_are_only_listed(tmp_pat
         "design_docs_repo": {"full_name": "org/docs"}}))
     monkeypatch.chdir(tmp_path)
     gh = "https://github.com/"
-    under = [{"key": "PROJ-2", "pr_urls": [gh + "org/tests/pull/1", gh + "other/lib/pull/1", gh + "org/docs/pull/1"]},
-             {"key": "PROJ-3", "pr_urls": [gh + f"org/product/pull/{n}" for n in range(1, 17)] + [gh + "org/product/pull/99"]}]
-    monkeypatch.setattr(stamp, "children", lambda key: under)
-    monkeypatch.setattr(stamp, "fetch", lambda key: {"summary": "Epic", "description": "text"})
+    under = [{"key": "PROJ-2", "parent": "PROJ-1",
+              "pr_urls": [gh + "org/tests/pull/1", gh + "other/lib/pull/1", gh + "org/docs/pull/1"]},
+             {"key": "PROJ-3", "parent": "PROJ-1",
+              "pr_urls": [gh + f"org/product/pull/{n}" for n in range(1, 17)] + [gh + "org/product/pull/99"]}]
+    read_one_by_one = []
+    monkeypatch.setattr(stamp, "children", lambda key: [dict(c) for c in under])
+    monkeypatch.setattr(stamp, "fetch", lambda key: read_one_by_one.append(key) or {"summary": "Epic", "description": "text"})
     snap = tmp_path / "outputs/PROJ-1/stp/PROJ-1_jira_data.yaml"
     snap.parent.mkdir(parents=True)
     snap.write_text(yaml.safe_dump({"main_issue": {"key": "PROJ-1"}, "pr_urls": [gh + "org/product/pull/99"]}))
@@ -119,6 +122,9 @@ def test_child_pr_links_are_capped_and_test_and_plan_prs_are_only_listed(tmp_pat
         {"url": gh + "org/docs/pull/1", "source_issue": "PROJ-2", "reason": "design_docs_repo"},
         {"url": gh + "org/product/pull/16", "source_issue": "PROJ-3", "reason": "over_cap"},
         {"url": gh + "other/lib/pull/1", "source_issue": "PROJ-2", "reason": "over_cap"}]  # the primary repo's came first
+
+    first = snap.read_text()  # a run can stamp twice: the same file, and the added children are not read one by one
+    assert stamp.main(str(snap)) == 0 and snap.read_text() == first and read_one_by_one == ["PROJ-1", "PROJ-1"]
 
     assert stamp.repo_roles(str(snap), "NONE-1") == {}  # no project for the ticket: no roles, the cap alone
     (snap.parent.parent / "repositories.resolved.yaml").write_text(yaml.safe_dump({"primary_repo": {"full_name": "other/lib"}}))
