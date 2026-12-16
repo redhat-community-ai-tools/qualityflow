@@ -38,7 +38,7 @@ PR URLs with source tracking information:
 pr_urls:
   - url: https://github.com/example-org/example-repo/pull/1234
     source_issue: PROJ-12345
-    source_type: custom_field  # custom_field | comment
+    source_type: custom_field  # custom_field | comment | child_issue
     is_main_issue: true
   - url: https://github.com/example-org/example-repo/pull/5678
     source_issue: PROJ-11111

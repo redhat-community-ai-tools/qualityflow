@@ -37,3 +37,92 @@ def test_stamp_restores_text_and_keeps_other_fields(tmp_path, monkeypatch):
     assert d["linked_issues"][0] == {"key": "PROJ-2", "description": "full parent text", "link_type": "clones",
                                      "summary": "Parent"}
     assert d["linked_issues"][1]["description"] == "kept"  # unreadable: left as written
+
+
+def test_stamp_adds_what_sits_under_the_ticket_and_its_pr_links(tmp_path, monkeypatch):
+    """An epic's stories and a feature's epics are neither issue links nor sub-tasks, so the
+    ticket does not list them, and the PR links sit on them. Feature -> epics -> their stories."""
+    import urllib.error
+    import urllib.parse
+
+    def issue(key, kind, level, parent, **fields):
+        return {"key": key, "fields": {"summary": key + " summary", "status": {"name": "Closed"}, "parent": {"key": parent},
+                                       "issuetype": {"name": kind, "hierarchyLevel": level}, **fields}}
+    found = {
+        "parent = FEAT-1 ORDER BY key": [issue("PROJ-10", "Epic", 1, "FEAT-1"), issue("PROJ-20", "Epic", 1, "FEAT-1")],
+        "parent in (PROJ-10, PROJ-20) ORDER BY key": [
+            issue("PROJ-11", "Story", 0, "PROJ-10", customfield_10875="https://github.com/o/r/pull/7"),
+            issue("PROJ-12", "Task", 0, "PROJ-10", description="https://github.com/o/r/pull/7, then https://github.com/o/r/pull/8")],
+    }
+    asked = []
+
+    def cloud(path):  # one issue a page, so the pages have to be followed
+        url = urllib.parse.urlsplit(path)
+        q = dict(urllib.parse.parse_qsl(url.query))
+        assert url.path == "/rest/api/2/search/jql" and q["fields"] == "*all", path
+        asked.append(q["jql"])
+        at = int(q.get("nextPageToken", 0))
+        more = {"nextPageToken": str(at + 1)} if at + 1 < len(found[q["jql"]]) else {}
+        return {"issues": found[q["jql"]][at:at + 1], **more}
+    monkeypatch.setattr(stamp, "_get", cloud)
+    monkeypatch.setattr(stamp, "fetch", lambda key: {"summary": "Feature", "description": "text"})
+    snap = tmp_path / "FEAT-1_jira_data.yaml"
+    snap.write_text(yaml.safe_dump({
+        "main_issue": {"key": "FEAT-1"}, "subtasks": [{"key": "PROJ-10", "status": "as collected"}],
+        "pr_urls": [{"url": "https://github.com/o/r/pull/7", "source_issue": "FEAT-1", "is_main_issue": True}]}))
+    assert stamp.main(str(snap)) == 0
+    d = yaml.safe_load(snap.read_text())
+    assert [s["key"] for s in d["subtasks"]] == ["PROJ-10", "PROJ-20", "PROJ-11", "PROJ-12"]  # PROJ-10 once
+    assert d["subtasks"][0]["status"] == "as collected"
+    assert d["subtasks"][2] == {"key": "PROJ-11", "summary": "PROJ-11 summary", "status": "Closed", "issue_type": "Story",
+                                "parent": "PROJ-10", "pr_urls": ["https://github.com/o/r/pull/7"]}
+    assert d["pr_urls"][1:] == [{"url": "https://github.com/o/r/pull/8", "source_issue": "PROJ-12",
+                                 "source_type": "child_issue", "is_main_issue": False}]
+    assert set(asked) == set(found)  # the stories' own children are not searched
+
+    asked.clear()
+    assert stamp.children("FEAT-1 OR key > 0") == [] and not asked  # not a key: never put in a query
+
+    def server(path):  # Server/DC: no /search/jql, pages by startAt
+        if "/search/jql" in path:
+            raise urllib.error.HTTPError(path, 404, "Not Found", None, None)
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(path).query))
+        return {"issues": found[q["jql"]][int(q["startAt"]):][:1], "total": len(found[q["jql"]])}
+    monkeypatch.setattr(stamp, "_get", server)
+    assert [c["key"] for c in stamp.children("FEAT-1")] == ["PROJ-10", "PROJ-20", "PROJ-11", "PROJ-12"]
+
+
+def test_child_pr_links_are_capped_and_test_and_plan_prs_are_only_listed(tmp_path, monkeypatch):
+    """An epic's children can carry dozens of PR links, half of them the team's own test PRs. Only
+    product PRs go on to be read, the primary repo's first, CHILD_PR_CAP at most; the rest are listed."""
+    (tmp_path / "config/projects/p").mkdir(parents=True)
+    (tmp_path / "config/routing.yaml").write_text(yaml.safe_dump({"routes": [{"project": "p", "jira_prefixes": ["PROJ"]}]}))
+    (tmp_path / "config/projects/p/repositories.yaml").write_text(yaml.safe_dump({
+        "primary_repo": {"full_name": "Org/Product"}, "tier2_repo": {"org": "org", "name": "tests"},
+        "design_docs_repo": {"full_name": "org/docs"}}))
+    monkeypatch.chdir(tmp_path)
+    gh = "https://github.com/"
+    under = [{"key": "PROJ-2", "pr_urls": [gh + "org/tests/pull/1", gh + "other/lib/pull/1", gh + "org/docs/pull/1"]},
+             {"key": "PROJ-3", "pr_urls": [gh + f"org/product/pull/{n}" for n in range(1, 17)] + [gh + "org/product/pull/99"]}]
+    monkeypatch.setattr(stamp, "children", lambda key: under)
+    monkeypatch.setattr(stamp, "fetch", lambda key: {"summary": "Epic", "description": "text"})
+    snap = tmp_path / "outputs/PROJ-1/stp/PROJ-1_jira_data.yaml"
+    snap.parent.mkdir(parents=True)
+    snap.write_text(yaml.safe_dump({"main_issue": {"key": "PROJ-1"}, "pr_urls": [gh + "org/product/pull/99"]}))
+    assert stamp.main(str(snap)) == 0
+    d = yaml.safe_load(snap.read_text())
+    assert stamp.CHILD_PR_CAP == 15
+    assert d["pr_urls"][1:] == [{"url": gh + f"org/product/pull/{n}", "source_issue": "PROJ-3", "source_type": "child_issue",
+                                 "is_main_issue": False} for n in range(1, 16)]  # pull/99 was already there: once
+    assert d["pr_urls_not_read"] == [
+        {"url": gh + "org/tests/pull/1", "source_issue": "PROJ-2", "reason": "tests_repo"},
+        {"url": gh + "org/docs/pull/1", "source_issue": "PROJ-2", "reason": "design_docs_repo"},
+        {"url": gh + "org/product/pull/16", "source_issue": "PROJ-3", "reason": "over_cap"},
+        {"url": gh + "other/lib/pull/1", "source_issue": "PROJ-2", "reason": "over_cap"}]  # the primary repo's came first
+
+    assert stamp.repo_roles(str(snap), "NONE-1") == {}  # no project for the ticket: no roles, the cap alone
+    (snap.parent.parent / "repositories.resolved.yaml").write_text(yaml.safe_dump({"primary_repo": {"full_name": "other/lib"}}))
+    assert stamp.repo_roles(str(snap), "PROJ-1") == {"other/lib": "primary"}  # the ticket's own repo list wins
+    (snap.parent.parent / "repositories.resolved.yaml").write_text(yaml.safe_dump(
+        {"primary_repo": {"full_name": "org/suite", "tests_only": True}}))
+    assert stamp.repo_roles(str(snap), "PROJ-1") == {"org/suite": "tests"}  # a primary repo that is only the test suite
