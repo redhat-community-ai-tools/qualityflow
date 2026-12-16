@@ -13,6 +13,10 @@ primary_repo:
   language: "python"
   build_system: "uv"
   build_command: "uv run pytest"
+  # This repo is only the test suite (the product is kubevirt, below): PRs here
+  # are tests, so a ticket's child-issue PRs in it are listed, not read as
+  # product changes.
+  tests_only: true
   # /generate-tests checks generated tests offline with `pytest --setup-plan`.
   # The root conftest reads the cluster's CPU architecture at import; the
   # repo's own CI (tox.ini pytest-check-x86) sets these to collect without one.
