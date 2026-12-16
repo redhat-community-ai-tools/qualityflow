@@ -9,5 +9,8 @@ instance:
 prefixes:
   - "CNV"
   - "VIRTSTRAT"
+  - "OCPSTRAT"
+  - "CORENET"
+  - "KNIP"
 
 pr_url_scan_pattern: "https://github.com/.*/pull/\\d+"
