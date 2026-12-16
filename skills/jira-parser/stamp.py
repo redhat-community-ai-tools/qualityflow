@@ -109,9 +109,9 @@ def repo_roles(snapshot, key):
         return {}
 
 
-def pick_child_prs(under, seen, roles):
-    """Which of the child issues' PR links go on to be read -> ([(url, key)], not_read). A PR in the
-    tests or design-docs repo is a test or a plan, not a product change, so it is only listed."""
+def pick_child_prs(under, seen, roles, room=CHILD_PR_CAP):
+    """Which of the child issues' PR links go on to be read, `room` at most -> ([(url, key)], not_read).
+    A PR in the tests or design-docs repo is a test or a plan, not a product change, so it is only listed."""
     # ponytail: over the cap, the lowest issue keys win; rank by merge date if that drops the wrong ones
     new = []
     for c in under:
@@ -121,8 +121,8 @@ def pick_child_prs(under, seen, roles):
                 new.append((url, c["key"], roles.get("/".join(url.split("/")[3:5]).lower())))
     product = sorted((n for n in new if n[2] not in ("tests", "design_docs")), key=lambda n: n[2] != "primary")
     not_read = [{"url": u, "source_issue": k, "reason": role + "_repo"} for u, k, role in new if role in ("tests", "design_docs")]
-    not_read += [{"url": u, "source_issue": k, "reason": "over_cap"} for u, k, _ in product[CHILD_PR_CAP:]]
-    return [(u, k) for u, k, _ in product[:CHILD_PR_CAP]], not_read
+    not_read += [{"url": u, "source_issue": k, "reason": "over_cap"} for u, k, _ in product[room:]]
+    return [(u, k) for u, k, _ in product[:room]], not_read
 
 
 def stamp(issue, fields, comments=True):
@@ -138,8 +138,9 @@ def stamp(issue, fields, comments=True):
 def main(path):
     data = yaml.safe_load(open(path)) or {}
     main_issue = data.get("main_issue") or {}
-    issues = [(main_issue, True)] + [(i, False) for k in ("linked_issues", "subtasks")
-                                     for i in data.get(k) or [] if isinstance(i, dict)]
+    entries = [i for k in ("linked_issues", "subtasks") for i in data.get(k) or [] if isinstance(i, dict)]
+    # a run can stamp twice: a child issue added the first time carries `parent`, and is not read again one by one
+    issues = [(main_issue, True)] + [(i, False) for i in entries if "parent" not in i]
     done = 0
     for issue, with_comments in issues:
         if not issue.get("key"):
@@ -155,11 +156,12 @@ def main(path):
         under = []
         print(f"{main_issue.get('key')}: child issues not read ({exc})", file=sys.stderr)
     if under:
-        listed = {i.get("key") for i, _ in issues}
+        listed = {i.get("key") for i in entries}
         data["subtasks"] = list(data.get("subtasks") or []) + [c for c in under if c["key"] not in listed]
         prs = data["pr_urls"] = list(data.get("pr_urls") or [])
         seen = {p.get("url") if isinstance(p, dict) else p for p in prs}
-        read, not_read = pick_child_prs(under, seen, repo_roles(path, main_issue["key"]))
+        room = max(0, CHILD_PR_CAP - sum(isinstance(p, dict) and p.get("source_type") == "child_issue" for p in prs))
+        read, not_read = pick_child_prs(under, seen, repo_roles(path, main_issue["key"]), room)
         prs += [{"url": u, "source_issue": k, "source_type": "child_issue", "is_main_issue": False} for u, k in read]
         if not_read:
             data["pr_urls_not_read"] = not_read
