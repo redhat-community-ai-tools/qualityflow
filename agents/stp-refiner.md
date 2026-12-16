@@ -98,7 +98,9 @@ For each iteration:
 
 Persona findings (a `## Persona Reviews` section in the review report): a persona's
 defects are fixed like any finding. What waits on a person (a decision, a sign-off) is
-never edited for; copy it unchanged into the refinement log under "Waiting on a person".
+never edited for; copy it into the refinement log under "Waiting on a person", one line
+each. A finding whose fix would choose the answer to one of those items is not fixed
+either: it stays open and counted, and is logged under "Not applied" with the role.
 Before the final verdict is recorded, every persona whose section is older than the last
 edit reads the document once more (see the persona-reviewer skill, "Re-running").
 

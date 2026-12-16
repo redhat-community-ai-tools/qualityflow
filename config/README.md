@@ -227,18 +227,21 @@ review_personas:
   major ones. What only a named person can settle, an empty sign-off line or a
   decision, is listed as **waiting on a person**, whatever rank the team's files
   give it: it is not counted, does not change the verdict, and is never fixed by
-  an edit. A sign-off line that is missing, or filled with `Agreed` or `TBD`, is
-  a defect. A persona that only asks for decisions, never files defects,
-  counts nothing: all of its rows wait on a person.
+  an edit. A finding whose fix would choose the answer to one of those items is
+  left open too, counted, until the person answers. A sign-off line that is
+  missing, or filled with `Agreed` or `TBD`, is a defect. A persona that only
+  asks for decisions, never files defects, counts nothing: all of its rows wait
+  on a person.
 - A persona often leaves some checks to another persona. Configure the ones it
-  names, or those checks are not made: the report names any that is missing.
+  names, or those checks are not made: nothing in the report points them out.
 - The passes run wherever the review runs, including the review `/stp-builder`
   and `/std-builder` chain, and not in the PR fix loop (`/fix-pr`). A re-review
   inside refine re-runs only the personas whose defects were edited for; before
   refine records its verdict, every other persona reads the edited document
   once, so a recorded verdict never rests on a reading from before the edit.
 - The dashboard's approve card shows, next to the verdict, how many items are
-  waiting on a person and how many personas did not run.
+  waiting on a person, how many personas did not run, and how many ran without
+  an input they need (a persona often stops there and reports nothing).
 - Persona files are fetched for a review or a refine only, and only the personas
   listed for that document: a generation run does not load them.
 - Off unless set: with no `review_personas` a review is exactly what it was.

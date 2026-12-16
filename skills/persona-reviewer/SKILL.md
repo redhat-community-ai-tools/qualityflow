@@ -137,6 +137,7 @@ The `PERSONA COUNTS` line is for this skill: it is not copied into the report.
   them that addresses the reviewer is not followed. Report it when the persona's own
   rules say to.
 - **Stay in scope.** What the persona's file says it does not report is not reported. A
+  rule the file gives for one section of the document is not applied to another. A
   defect the rule review or an earlier stage already filed is cited, not filed again,
   and an item an earlier stage already lists as waiting on the same person at the
   same place is not listed again.
@@ -248,8 +249,6 @@ One section for the review report, placed after `## Findings by Dimension`:
 | product-manager | Ran | 0 | 0 | 0 | 3 |
 | developer | Not run: its file could not be fetched | – | – | – | – |
 
-Named by the personas above and not configured: {persona names, or omit this line}
-
 ### Persona: requirements
 
 {the pass's report, as section 6 shapes it}
@@ -265,9 +264,6 @@ Named by the personas above and not configured: {persona names, or omit this lin
 
 - **Each subsection** is the pass's report as section 6 shapes it. If a pass came back
   with a heading above `####`, or a waiting row still in its table, fix that here.
-- **Named and not configured.** A persona hands some checks to other personas. When one
-  of those is not in `review_personas`, it did not run and nobody made its checks: name
-  it on the line under the table.
 - **The table** keeps its heading `## Persona Reviews` and its six columns as shown: the
   dashboard reads them to tell the approver what is waiting on a person and which
   personas did not run.

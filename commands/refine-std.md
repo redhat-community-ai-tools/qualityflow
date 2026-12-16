@@ -56,8 +56,16 @@ When the review report has a `## Persona Reviews` section (the project configure
 - **Defects** join the fix queue like any other finding: one group per persona, after
   the dimension groups of the same severity.
 - **Items waiting on a person** never enter the queue. A decision or a signature is not
-  resolved by an edit: leave the document as it is for them, and copy them unchanged
-  into the refinement log under "Waiting on a person".
+  resolved by an edit: leave the document as it is for them, and copy them into the
+  refinement log under "Waiting on a person", one line each as the report has them,
+  not summarized.
+- **A finding whose fix is that decision is not fixed.** Before editing for any finding,
+  from a dimension or a persona, check it against the items waiting on a person. When
+  fixing it means choosing the answer to one of them (the scope a product manager is
+  asked to confirm, who owns a test, whether a gap is accepted), do not edit: the
+  finding stays open and counted, and the log lists it under "Not applied" with the
+  role whose answer it needs. An edit that settles a person's question for them is the
+  one thing this run must not do, and a verdict must not improve because of it.
 - **Re-review inside the loop (Step 4.4):** re-run only the personas whose defects this
   iteration edited for (persona-reviewer `only:`); the other personas' sections are
   carried over, marked as such. A rolled-back iteration takes its persona sections back
@@ -68,6 +76,9 @@ When the review report has a `## Persona Reviews` section (the project configure
   counts and save the report. The recorded verdict then rests on personas that read the
   final text. What these last passes find is recorded, not fixed in this run: the next
   Request changes addresses it.
+- **Nothing fixed off the record.** A defect a re-review raises and this run then fixes
+  is logged like any other: the iteration's row counts it, and Changes Applied names
+  the pass that raised it.
 - Persona sections are not in the dimension baseline (Step 3): a persona has no PASS to
   protect.
 
@@ -485,7 +496,7 @@ strategy:
 {If the review report has a `## Persona Reviews` section:}
 ## Waiting on a person
 
-Not fixable by an edit; copied unchanged from the review report:
+Not fixable by an edit; one line each, as the review report has them:
 
 - {role}: {the decision or sign-off asked for} ({location})
 
@@ -502,6 +513,7 @@ MINOR findings were not targeted in this run (avoids churn).
 ### Not applied
 
 - {human reviewer item}: {conflicts with Jira source data / STD structure, caused regression, or stopped before this item}
+- {finding}: needs {role}'s decision first ({the item waiting on that person})
 
 ## Changes Applied
 

@@ -117,6 +117,7 @@ def test_the_card_says_what_a_person_still_owes_after_a_persona_review(tmp_path,
 | requirements | Ran | 0 | 0 | 0 | 0 |
 | product-manager | Ran | 0 | 0 | 0 | 3 |
 | developer | Not run: its file could not be fetched | – | – | – | – |
+| qe-lead | Ran, input missing: the feature request | 0 | 0 | 0 | 0 |
 
 ### Persona: product-manager
 
@@ -130,8 +131,15 @@ def test_the_card_says_what_a_person_still_owes_after_a_persona_review(tmp_path,
     state = {"phases": {"stp": {"status": "awaiting_approval", "verdict": "APPROVED"},
                         "std": {"status": "awaiting_approval", "verdict": "APPROVED"}}}
     phases = ui._summarize_phases(state, "ABC-1")
-    assert phases["stp"]["personas"] == {"waiting_on_a_person": 3, "not_run": 1}
+    assert phases["stp"]["personas"] == {"waiting_on_a_person": 3, "not_run": 1, "input_missing": 1}
     assert "personas" not in phases["std"]  # no such review report
+    # The ticket page draws the card from /api/pipelines/{id}, not from the list: it carries it too.
+    state_dir = tmp_path / "outputs" / "ABC-1" / "state"
+    state_dir.mkdir(parents=True)
+    (state_dir / "pipeline_state.yaml").write_text(
+        "jira_id: ABC-1\nproject_id: example\nphases:\n  stp: {status: awaiting_approval, verdict: APPROVED}\n")
+    monkeypatch.setattr(ui, "OUTPUTS", tmp_path / "outputs")
+    assert ui.get_pipeline("ABC-1")["phases"]["stp"]["personas"] == {"waiting_on_a_person": 3, "not_run": 1, "input_missing": 1}
     # An edited document's review is out of date, and so is what it left open.
     state["phases"]["stp"]["review_stale"] = True
     assert "personas" not in ui._summarize_phases(state, "ABC-1")["stp"]
@@ -141,3 +149,4 @@ def test_the_card_says_what_a_person_still_owes_after_a_persona_review(tmp_path,
     assert "personas" not in ui._summarize_phases(state, "ABC-1")["stp"]
     src = (ROOT / "ui" / "index.html").read_text()
     assert "phase.personas" in src and " waiting on a person</span>" in src and " not run</span>" in src
+    assert " missing an input</span>" in src  # a persona that stopped for a missing input reviewed nothing

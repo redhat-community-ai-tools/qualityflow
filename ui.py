@@ -2638,6 +2638,12 @@ def get_pipeline(jira_id: str):
     gates = _get_approval_gates(project_id)
     state["gates"] = gates
     _apply_approval_gates(state.get("phases") or {}, jira_id, gates)
+    # The Approve card is drawn from this payload, not from the list's: it says here
+    # what the review left for a person.
+    for _doc, _ph in (state.get("phases") or {}).items():
+        _open = _personas_left_open(_ph, jira_id, _doc) if isinstance(_ph, dict) else None
+        if _open:
+            _ph["personas"] = _open
     # PR info — last-known state from disk; the GitHub lookup and the
     # pr_info.yaml write happen in a background thread (D01-08: this is a GET).
     pr_info = _read_pr_info(jira_id)
@@ -2793,8 +2799,9 @@ def _extract_verdict_from_md(path: Path) -> str | None:
 
 def _persona_summary_from_md(path: Path) -> dict | None:
     """What a review report's `## Persona Reviews` table leaves for a person:
-    the items waiting on a person, and the personas that did not run. None when
-    the report has no such section (no reviewer personas configured).
+    the items waiting on a person, the personas that did not run, and the ones
+    that ran without an input they need (many stop there and report nothing).
+    None when the report has no such section (no reviewer personas configured).
 
     Only the summary table is read (up to the first persona's own heading): a
     persona's report below it is in its team's format."""
@@ -2806,14 +2813,26 @@ def _persona_summary_from_md(path: Path) -> dict | None:
     if not start:
         return None
     table = re.split(r"(?m)^#{2,3} ", text[start.end():], maxsplit=1)[0]
-    waiting = not_run = 0
+    waiting = not_run = input_missing = 0
     for line in table.splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) != 6 or cells[0].lower() == "persona" or not cells[0].strip(":- "):
             continue  # not a row of the table, its header, or its divider
         not_run += cells[1].lower().startswith("not run")
+        input_missing += cells[1].lower().startswith("ran, input missing")
         waiting += int(cells[5]) if cells[5].isdigit() else 0
-    return {"waiting_on_a_person": waiting, "not_run": not_run}
+    return {"waiting_on_a_person": waiting, "not_run": not_run, "input_missing": input_missing}
+
+
+def _personas_left_open(phase: dict, jira_id: str, doc: str) -> dict | None:
+    """What the current review of `doc` left for a person, for the Approve card: a
+    verdict can be APPROVED while a named person still owes a decision or a sign-off,
+    or while a persona did not run. None for any other phase, a document with no
+    verdict, and one edited since its review (what that review left open is out of date)."""
+    if doc not in ("stp", "std") or not phase.get("verdict") or phase.get("review_stale"):
+        return None
+    personas = _persona_summary_from_md(_artifact_path(jira_id, f"{doc}_review"))
+    return personas if personas and any(personas.values()) else None
 
 
 def _find_test_files(jira_id: str, lang: str) -> list[Path]:
@@ -3087,12 +3106,9 @@ def _summarize_phases(state: dict, _jira_id: str) -> dict:
         usage = phase.get("usage")
         if isinstance(usage, dict) and usage.get("cost_usd") is not None:
             entry["usage"] = {"cost_usd": usage["cost_usd"]}
-        # Reviewer personas: a verdict can be APPROVED while a named person still
-        # owes a decision or a sign-off, so the card says so next to it.
-        if phase_name in ("stp", "std") and entry["verdict"] and not phase.get("review_stale"):
-            personas = _persona_summary_from_md(_artifact_path(_jira_id, f"{phase_name}_review"))
-            if personas and any(personas.values()):
-                entry["personas"] = personas
+        personas = _personas_left_open(phase, _jira_id, phase_name)
+        if personas:
+            entry["personas"] = personas
         duration = _phase_duration_seconds(phase)
         if duration is not None:
             entry["duration_seconds"] = duration

@@ -5637,6 +5637,7 @@ EOF</code></pre>
             var ps = stale ? null : phase.personas;
             if (ps && ps.waiting_on_a_person) parts.push('<span class="text-qf-yellow">' + ps.waiting_on_a_person + ' waiting on a person</span>');
             if (ps && ps.not_run) parts.push('<span class="text-qf-yellow">' + ps.not_run + (ps.not_run === 1 ? ' persona' : ' personas') + ' not run</span>');
+            if (ps && ps.input_missing) parts.push('<span class="text-qf-yellow">' + ps.input_missing + (ps.input_missing === 1 ? ' persona' : ' personas') + ' missing an input</span>');
             var age = _relAge(phase.refined_ts);
             if (age) parts.push('<span class="text-qf-muted">Refined ' + age + ' ago</span>');
             var staleAge = _relAge(phase.edited_ts);
