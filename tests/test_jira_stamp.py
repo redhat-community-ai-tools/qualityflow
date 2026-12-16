@@ -132,3 +132,30 @@ def test_child_pr_links_are_capped_and_test_and_plan_prs_are_only_listed(tmp_pat
     (snap.parent.parent / "repositories.resolved.yaml").write_text(yaml.safe_dump(
         {"primary_repo": {"full_name": "org/suite", "tests_only": True}}))
     assert stamp.repo_roles(str(snap), "PROJ-1") == {"org/suite": "tests"}  # a primary repo that is only the test suite
+
+
+def test_the_limit_holds_for_links_already_collected_and_on_a_second_run(tmp_path, monkeypatch):
+    """The collector model sometimes searches the children itself and lists their PR links before
+    this script runs, and the script can be run again on its own output. The same links are read
+    either way, and a child issue is never re-read one by one."""
+    monkeypatch.chdir(tmp_path)  # no config here: no repo roles, the cap alone
+    gh = "https://github.com/"
+    monkeypatch.setattr(stamp, "children", lambda key: [
+        {"key": f"PROJ-{n}", "summary": "s", "parent": "PROJ-1", "pr_urls": [gh + f"o/r/pull/{n}"]} for n in range(2, 22)])
+    fetched = []
+    monkeypatch.setattr(stamp, "fetch", lambda key: fetched.append(key) or {"summary": "Epic", "description": "text"})
+    by_model = [{"url": gh + f"o/r/pull/{n}", "source_issue": f"PROJ-{n}", "source_type": "custom_field", "is_main_issue": False}
+                for n in range(2, 22)]
+    by_model.append({"url": gh + "o/r/pull/900", "source_issue": "PROJ-2", "source_type": "comment", "is_main_issue": False})
+    snap = tmp_path / "PROJ-1_jira_data.yaml"
+    snap.write_text(yaml.safe_dump({"main_issue": {"key": "PROJ-1"}, "pr_urls": [gh + "o/r/pull/1"] + by_model}))
+    assert stamp.main(str(snap)) == 0
+    first = yaml.safe_load(snap.read_text())
+    urls = [p["url"] if isinstance(p, dict) else p for p in first["pr_urls"]]
+    assert len(urls) == 1 + stamp.CHILD_PR_CAP, len(urls)  # the ticket's own link, then the limit
+    assert gh + "o/r/pull/900" in urls                     # a link only the model found is still a candidate
+    assert len(first["pr_urls_not_read"]) == 21 - stamp.CHILD_PR_CAP
+    fetched.clear()
+    assert stamp.main(str(snap)) == 0
+    assert yaml.safe_load(snap.read_text()) == first
+    assert fetched == ["PROJ-1"], fetched
