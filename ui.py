@@ -73,6 +73,7 @@ from fastapi import FastAPI, HTTPException, Header, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
 import qf_pr  # the PR helpers ui.py shares with pipeline_runner.py review-loop
+import run_agent  # at import, not at first run: it reads its token before the server seals its secrets
 
 logger = logging.getLogger("qualityflow.dashboard")
 
@@ -1754,6 +1755,16 @@ def _configured_team_repos() -> list[dict]:
     return out
 
 
+def _team_repo_env() -> dict:
+    """{local_path_env: checkout path} as this process has them now: what a run
+    in a run container, which does not share this environment, is told."""
+    names = {e["local_path_env"] for e in _configured_team_repos()}
+    return {n: os.environ[n] for n in sorted(names) if os.environ.get(n)}
+
+
+run_agent.repo_env = _team_repo_env
+
+
 def _sync_team_repos() -> dict:
     """Shallow-clone each configured team repo under QF_REPOS_DIR (later passes
     fast-forward it) and point its local_path_env there, so dashboard runs —
@@ -1958,6 +1969,7 @@ def dashboard_status(request: Request):
         "last_sync": _last_sync,
         "team_repos": _team_repos_status,
         "lsp_warm": _lsp_warm_status,
+        "run_containers": run_agent.status(),  # None: runs execute in this process
         "root": str(ROOT),
         "manager_mode": bool(_get_peers()),
         "sso_enabled": _OIDC_ENABLED,
@@ -6924,6 +6936,8 @@ try:
     _MAX_CONCURRENT_RUNS = max(1, int(os.environ.get("QF_MAX_CONCURRENT_RUNS", "2")))
 except ValueError:  # a typo must not crash import; 0 would refuse every run
     _MAX_CONCURRENT_RUNS = 2
+if run_agent.agents():  # a run container takes one run at a time
+    _MAX_CONCURRENT_RUNS = min(_MAX_CONCURRENT_RUNS, len(run_agent.agents()))
 _tickets_in_maintenance: set[str] = set()  # a reset/delete/upload is rewriting these right now
 
 
@@ -6984,7 +6998,8 @@ def _run_phase_background(jira_id: str, phase: str, model: str = "",
     error_msg = ""
     run_started = time.time()
     try:
-        from pipeline_runner import run_phase as _run_real_phase  # type: ignore[import-not-found]
+        # In a run container when the install has them, else in this process.
+        _run_real_phase = run_agent.dispatch_phase
         # The runner shells out to the `claude`/`agent` CLI — no in-process
         # Anthropic client (and no `anthropic` dep) is ever used by it.
         if runtime == "cursor":
@@ -7513,7 +7528,8 @@ def _live_progress(jira_id: str, phase: str) -> dict:
     make this show up in a profile.
     """
     try:
-        from pipeline_runner import progress_path, _parse_stream, live_usage
+        from pipeline_runner import progress_path, _parse_stream
+        live_usage = run_agent.live_usage  # asks the run's own container when it has one
         try:
             raw = progress_path(jira_id, phase).read_text(errors="replace")
         except FileNotFoundError:

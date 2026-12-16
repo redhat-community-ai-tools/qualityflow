@@ -38,6 +38,12 @@ spec:
       # Give the graceful-shutdown handler (drains in-flight requests, then
       # exits) time to finish before the kubelet SIGKILLs the container.
       terminationGracePeriodSeconds: 30
+      {{- $rc := int .Values.runner.containers.count }}
+      {{- if gt $rc 0 }}
+      # A run container gets no service-account token: it is mounted below
+      # only into the containers that use it.
+      automountServiceAccountToken: false
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         # No runAsUser/runAsGroup/fsGroup: OpenShift's restricted-v2 SCC
@@ -162,6 +168,55 @@ spec:
               mountPath: /etc/qualityflow/keys
               readOnly: true
             {{- end }}
+            {{- if gt $rc 0 }}
+            - name: repos
+              mountPath: /repos
+            {{- end }}
+            {{- if gt $rc 0 }}
+            - name: sa-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            {{- end }}
+        {{- range $i := until $rc }}
+        # A run container: one run at a time, started by the dashboard over
+        # localhost (run_agent.py). It holds none of the dashboard's Secret,
+        # its own files are read-only, and /tmp (with HOME in it) is emptied
+        # after every run.
+        - name: run-{{ add $i 1 }}
+          image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag | default $.Chart.AppVersion }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          # -s: no user site-packages. HOME is the run's to write, and a .pth file
+          # left there would otherwise run inside the agent when it next starts.
+          command: ["python", "-s", "run_agent.py", "--port", "{{ add (int $.Values.runner.containers.basePort) $i }}"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          envFrom:
+            - configMapRef:
+                name: {{ include "qualityflow-dashboard.fullname" $ }}
+          env:
+            - name: QF_RUN_AGENT_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ include "qualityflow-dashboard.secretName" $ }}, key: QF_RUN_AGENT_TOKEN}}
+            - {name: HOME, value: /tmp/home}
+            - {name: QF_RUN_SCRATCH_DIRS, value: "/tmp:/dev/shm"}
+          resources:
+            {{- toYaml ($.Values.runner.containers.resources | default $.Values.resources) | nindent 12 }}
+          volumeMounts:
+            - name: outputs
+              mountPath: /app/outputs
+            - name: config
+              mountPath: /data/config
+              readOnly: true
+            - name: repos
+              mountPath: /repos
+            - name: run-{{ add $i 1 }}-tmp
+              mountPath: /tmp
+            # Its own, not the one the pod's containers share.
+            - name: run-{{ add $i 1 }}-shm
+              mountPath: /dev/shm
+        {{- end }}
         {{- if .Values.auth.openshiftLogin.enabled }}
         - name: oauth-proxy
           image: {{ .Values.auth.openshiftLogin.image | quote }}
@@ -198,6 +253,12 @@ spec:
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {memory: 64Mi}
+          {{- if gt $rc 0 }}
+          volumeMounts:
+            - name: sa-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+          {{- end }}
         {{- end }}
       volumes:
         - name: outputs
@@ -210,4 +271,23 @@ spec:
         - name: personal-keys
           secret:
             secretName: {{ .Values.auth.personalKeysSecret }}
+        {{- end }}
+        {{- if gt $rc 0 }}
+        - name: repos
+          emptyDir: {}
+        {{- range $i := until $rc }}
+        - name: run-{{ add $i 1 }}-tmp
+          emptyDir: {}
+        - name: run-{{ add $i 1 }}-shm
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}
+        {{- end }}
+        # What automounting gives a container, for the ones that still get it.
+        - name: sa-token
+          projected:
+            defaultMode: 420
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3607}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+              - downwardAPI: {items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]}
+              - configMap: {name: openshift-service-ca.crt, optional: true, items: [{key: service-ca.crt, path: service-ca.crt}]}
         {{- end }}

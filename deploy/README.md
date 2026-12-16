@@ -200,16 +200,70 @@ Jira/GitHub/Cursor/Codex/Vertex credentials: the pod's own tokens are stripped f
 run's environment. The dashboard's own secrets (the team key, the session and login
 secrets, the Slack webhook, the coverage tokens) stay inside its process: at startup it
 drops them from its environment, so nothing it starts inherits them, and on Linux it hides
-its process from `/proc` reads by other processes. Known limit: every run shares the
-dashboard's UID, so two runs going at once can still read each other's credentials through
-`/proc`, and a run can read files the dashboard can. One of those files is the pod's
-service-account token: with the chart's Role it can start Jobs in the namespace, and a Job
-can mount the namespace's Secrets. The fix is to run each run outside the dashboard's
-container (a separate UID, or one Kubernetes Job per run). Until then,
-`QF_MAX_CONCURRENT_RUNS=1` removes the first part, and an install that does not use
-on-cluster coverage collection can drop the token from the dashboard container
-(`automountServiceAccountToken: false`, with the token mounted only into the login sidecar
-when the cluster login is on).
+its process from `/proc` reads by other processes. Known limit: by default every run
+shares the dashboard's container and UID, so two runs going at once can still read each
+other's credentials through `/proc`, and a run can read files the dashboard can. One of
+those files is the pod's service-account token: with the chart's Role it can start Jobs in
+the namespace, and a Job can mount the namespace's Secrets. **Run containers** (below)
+close both. Without them, `QF_MAX_CONCURRENT_RUNS=1` removes the first part, and an install
+that does not use on-cluster coverage collection can drop the token from the dashboard
+container (`automountServiceAccountToken: false`, with the token mounted only into the
+login sidecar when the cluster login is on).
+
+### Run containers
+
+`runner.containers.count: N` (chart value, 0 by default) adds N containers to the
+dashboard's pod and runs every run in one of them instead of in the dashboard's own
+container. N is how many runs can go at once.
+
+| | Runs in the dashboard's container | Runs in run containers |
+|---|---|---|
+| Another run's Jira, GitHub and model credentials | Readable through `/proc` | Not reachable: each container has its own process table |
+| The dashboard's Secret (team key, login and session secrets) | Kept out of the run's environment and `/proc` | Not in the container at all |
+| The pod's service-account token | Readable | Not mounted |
+| What a run leaves behind (a process, a `gh` login, a file in `/tmp`) | Stays for the next run | Removed after every run; the container's own files are read-only |
+| Other tickets' outputs, and the repo checkouts | Writable | Writable (unchanged) |
+
+How it works: each run container starts one process, the run agent (`run_agent.py`), which
+listens on localhost. The dashboard hands it a run with the clicking member's credentials;
+the agent executes the same `pipeline_runner.run_phase` the dashboard would, then kills
+whatever the run left running (every process in the container at once, so one that keeps
+forking cannot stay ahead) and empties `/tmp` (which holds `HOME`) and its own `/dev/shm`.
+It does the same before it takes its first run, because a container that restarts keeps
+its `/tmp`, and a run can make it restart. Only the dashboard
+can start a run there: it and the agents share `QF_RUN_AGENT_TOKEN`, which the chart
+generates and which never reaches a run. The token is never sent either. Every container
+in a pod shares localhost, so a run could listen on the port of a run container that is
+down; the agent proves it knows the token before the dashboard sends it anything, and the
+dashboard proves the same with each request.
+
+To turn it on:
+
+- Set `runner.containers.count` (and `runner.containers.resources`; a run container needs
+  what a run needs today, language servers included, and the node must fit N of them).
+- With `auth.existingSecret`, add a `QF_RUN_AGENT_TOKEN` key to that Secret.
+- The repo checkouts move to a volume every container mounts (`QF_REPOS_DIR=/repos`), so
+  the first start clones them again.
+
+What it does not change: every run still writes the same outputs volume and the same
+checkouts. A run can alter another ticket's files. It can also plant code in a checkout
+that a later run executes (collecting generated tests runs the repo's `conftest.py`),
+and that code would run with the later run's credentials. Run containers stop a run from
+reading another run's credentials directly; they do not stop this indirect way. Closing
+it takes checkouts a run cannot write (a private copy per run) or a volume per run (a
+Kubernetes Job per run).
+
+How much memory: give a run container what the dashboard had for runs. Measured on a
+project with large Go repos: a review peaked near 0.9 GB, and generating an STP, which
+starts the language servers, peaked at 5.8 GB with their caches warm. With a 6Gi limit
+the first, cold run was killed part way (the container restarts with exit code 137; the
+dashboard says the run container stopped and to run the step again); the chart's default
+is the dashboard's own limit, 8Gi.
+
+What it costs: each run container reserves its own memory, and a run starts from an empty
+`HOME`, so a tool that caches there is fetched again on every run (the Jira MCP server
+that `uvx` downloads, for one). Go's build and language-server caches are kept next to
+the checkouts instead, so the cache the dashboard warms while idle still serves runs.
 
 The image ships the GitHub CLI (`gh`, pinned by version and digest): the past-signers
 lookup and the PR skills use it, with the clicking member's own token.
