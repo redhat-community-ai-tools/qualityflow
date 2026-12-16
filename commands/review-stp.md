@@ -210,7 +210,8 @@ recommendation lines. Step 6 counts those defects with the dimension findings. I
 *waiting on a person* (a decision or a sign-off only a named role can give) are listed
 in that section and counted nowhere.
 
-If the list is empty or absent, skip this step: nothing about the review changes.
+If the list is empty or absent, skip this step: nothing about the review changes, and
+neither the report nor the run's output mentions personas.
 
 ### Step 6: Generate Review Report
 

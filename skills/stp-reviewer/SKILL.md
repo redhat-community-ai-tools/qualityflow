@@ -573,7 +573,8 @@ above. It runs one pass per persona file the team keeps in its repo and returns 
 - A persona that did not fully run caps confidence at MEDIUM.
 
 With no personas configured, skip this section: the report has no `## Persona Reviews`
-and is exactly what it was. Skip it too in the PR fix loop (`/fix-pr`, pr-fix-agent), whose
+and is exactly what it was. Nothing in it, or in the run's output, mentions personas:
+no summary line, no "0 of 0", no Confidence Notes row. Skip it too in the PR fix loop (`/fix-pr`, pr-fix-agent), whose
 re-review checks its own fixes against the dimensions only.
 
 ---
