@@ -102,6 +102,16 @@ From the main issue response, collect:
 
 - All subtask issues under the main issue
 
+**Child issues:**
+
+- An epic's stories, and a feature's epics and their stories, are neither issue
+  links nor sub-tasks: Jira keeps them under `parent`, and the PR links usually
+  sit on them. `stamp.py` (Step 7) searches for them and adds them to `subtasks`,
+  and their PR links to `pr_urls`. Do not fetch them one by one. If the script
+  could not reach Jira, search `parent = {JIRA_ID}` with
+  `mcp__mcp-atlassian__jira_search` and list what it returns the same way,
+  with the same limit on their PR links (Step 7).
+
 ### Step 4: Fetch Linked Issues (1 Level Depth Only)
 
 #### 4.1 Comprehensive Link Type Collection
@@ -264,6 +274,14 @@ shortened copy loses the endpoint, metric and field names a plan needs). Read
 the stamped file back before continuing; if the script cannot reach Jira, say
 so in the output and keep your copy, complete, not summarized.
 
+It also adds the ticket's child issues to `subtasks` and their PR links to
+`pr_urls` (Step 3): 15 at most, the primary repository's first. A child's PR in
+the tests or design-docs repository (`tier2_repo`, `design_docs_repo`, or a
+`primary_repo` marked `tests_only`) is a test or a plan, not a product change;
+those, and any over the 15, are listed under `pr_urls_not_read` and are not
+passed on to be fetched. So the file you read back can hold more than you
+wrote. Return it as it is.
+
 This snapshot lets downstream commands (`/review-stp`,
 `/refine-stp`, `/refine-std`) reuse the collected data instead of re-fetching
 Jira. Still return the same YAML as the agent output.
@@ -352,10 +370,12 @@ linked_issues:
     pr_urls: [...]
   - ...
 
-subtasks:
+subtasks:                  # sub-tasks, and the child issues stamp.py adds
   - key: <subtask key>  # e.g., {JIRA_ID}-1
     summary: <summary>
     status: <status>
+    issue_type: <type>     # child issues only
+    parent: <key>          # child issues only: the ticket, or one of its epics
     pr_urls: [<PR URLs from this subtask>]
   - ...
 
@@ -370,6 +390,11 @@ pr_urls:
     source_type: comment
     is_main_issue: false
   - ...
+
+pr_urls_not_read:          # only when stamp.py left child-issue PR links out of pr_urls
+  - url: https://github.com/<owner>/<repo>/pull/<number>
+    source_issue: <child issue key>
+    reason: tests_repo     # tests_repo | design_docs_repo | over_cap
 
 feature_candidates:
   explicit_mentions:

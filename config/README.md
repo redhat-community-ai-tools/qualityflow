@@ -491,7 +491,16 @@ primary_repo:
   language: "go"                       # Primary language
   build_system: "make"                 # Build system (make, bazel, etc.)
   build_command: "make test"           # Command to run tests
+  # tests_only: true                   # this repo holds only the test suite
 ```
+
+Set `tests_only: true` when the primary repository is a test suite and the
+product lives in `additional_repos`. A ticket's child issues can carry dozens of
+PR links; the collector passes on at most 15 of them to be read as product
+changes, the primary repository's first. PRs in a tests-only primary
+repository, in `tier2_repo` and in `design_docs_repo` are tests and plans: they
+are listed in the Jira snapshot under `pr_urls_not_read`, like the ones over
+the 15, and are not read.
 
 **tier2_repo** (optional) -- Separate repository for end-to-end tests:
 
