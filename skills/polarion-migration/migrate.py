@@ -107,6 +107,11 @@ SOURCE_REF = re.compile(r"^(https?://\S+|[\w.-]+(/[\w.-]+)?@[0-9a-f]{7,40}:[^\s:
 # QualityFlow's own stubs (std-builder's output) list a case's id under
 # Markers: as polarion("ID"); `package` renders the team's form (its ids).
 CANONICAL_MARK = "polarion"
+# A stub's docstring fields a profile may not drop (stubs.drop): its link and its steps.
+KEPT_FIELDS = ("Jira", "STP", "Markers", "Parametrize", "Preconditions", "Steps", "Expected")
+# stub-generator's link from a stub to its STD scenario: QualityFlow's own, gone from a packaged stub.
+TEST_ID_TAG = re.compile(r"\s*\[TS-[A-Za-z0-9-]+\]")
+FIELD = re.compile(r"\s*([A-Z][A-Za-z ]*):")  # a docstring field's first line, as validate_std reads it
 HTML_TAG = re.compile(r"<\s*/?\s*(table|tbody|thead|tr|td|th|p|br|div|span|ul|ol|li|b|i|u|s|strong|em|a|img|"
                       r"pre|code|tt|h[1-6]|sup|sub|font|hr|style|script|blockquote|strike)\b[^>]*>", re.I)
 LIVE_KINDS = ("decorator", "param", "pytestmark", "other", "unparsed")
@@ -216,6 +221,12 @@ def mark_patterns(mark):
             re.compile(r"""^\s*-\s*%s\(\s*["']([^"']+)["']\s*\)\s*$""" % m, re.M))
 
 
+def id_line_pattern(line):
+    """The profile's ids.line ("Polarion: {id}") as a regex for a line of its own; group 1 is the id."""
+    head, tail = (re.escape(x).replace(r"\ ", r"\s*") for x in line.split("{id}"))
+    return re.compile(r"^\s*%s([A-Z][A-Z0-9_]*-\d+)%s\s*$" % (head, tail), re.M)
+
+
 def matches(state, rule):
     """Whether a case's {field: value} (norm()ed) meets a profile rule such as {status: inactive}."""
     return all(state.get(f) == norm(v) for f, v in rule.items())
@@ -232,8 +243,8 @@ PROFILE = {
     "selection": {"exclude": list, "review_only": (dict, type(None))},
     "trace": {"via": str, "roles": list, "jira_base": str, "jira_hosts": list, "jira_projects": list},
     "repo": {"slug": str, "default_branch": str, "root": str, "framework": str, "pr_url": str},
-    "ids": {"mark": str, "stub_carrier": str, "sync": (str, type(None))},
-    "stubs": {"def_suffix": str, "jira_suffix": str, "marks": list},
+    "ids": {"mark": str, "stub_carrier": str, "line": (str, type(None)), "sync": (str, type(None))},
+    "stubs": {"def_suffix": str, "jira_suffix": str, "marks": list, "drop": list},
     "scenarios": {"label": dict},
     "checks": list,
     "pr": {"branch": str, "notes": list},
@@ -334,8 +345,13 @@ def check_profile(prof):
         errs.append("repo.pr_url: an https URL with {n} for the number, and {slug} for repo.slug")
     if not re.fullmatch(r"[A-Za-z_]\w*", ids["mark"]):
         errs.append("ids.mark: a pytest mark name")
-    if ids["stub_carrier"] not in ("markers", "decorator"):
-        errs.append("ids.stub_carrier: markers or decorator")
+    if ids["stub_carrier"] not in ("markers", "decorator", "line"):
+        errs.append("ids.stub_carrier: markers, decorator or line")
+    if ids["line"] is not None and not (ids["line"].count("{id}") == 1 and ids["line"].split("{id}")[0].strip()
+                                        and "\n" not in ids["line"]):
+        errs.append('ids.line: one docstring line with text before {id}, e.g. "Polarion: {id}", or null')
+    if ids["stub_carrier"] == "line" and ids["line"] is None:
+        errs.append("ids.stub_carrier: line needs ids.line")
     if ids["sync"] is not None:
         try:
             re.compile(ids["sync"])
@@ -346,6 +362,10 @@ def check_profile(prof):
             errs.append("stubs.%s: a comment (# ...), or empty" % key)
     if not all(isinstance(m, str) and re.fullmatch(r"[A-Za-z_]\w*", m) for m in prof["stubs"]["marks"]):
         errs.append("stubs.marks: pytest mark names")
+    if not all(isinstance(f, str) and re.fullmatch(r"[A-Z][A-Za-z ]*", f) and f not in KEPT_FIELDS
+               for f in prof["stubs"]["drop"]):
+        errs.append("stubs.drop: docstring field names such as Priority or Source (never %s)"
+                    % ", ".join(KEPT_FIELDS))
     label = prof["scenarios"]["label"]
     if not (len(label) == 1 and set(label) <= {"tier", "test_type"}
             and isinstance(next(iter(label.values())), str) and next(iter(label.values())).strip()):
@@ -1141,8 +1161,24 @@ def locate(call, parents):
     return kind or "other", None
 
 
-def scan_file(rel, text, mark, collected=None):
-    """Every `mark("ID")` (the profile's ids.mark) in one file, with where and how it is used."""
+def owner_fields(occ, rel, owner, parents, tree, collected):
+    """Add the test a marker or docstring line belongs to: its node id, implemented, disabled, collected."""
+    occ["test"] = rel if isinstance(owner, ast.Module) else node_id(rel, owner, parents)
+    occ["implemented"] = implemented(owner)
+    off = why_off(owner, parents, tree)
+    if off:
+        occ["disabled"] = off
+    if collected is not None:
+        occ["collected"] = any(c == occ["test"] or c.startswith(occ["test"] + "::") for c in collected)
+    return occ
+
+
+def scan_file(rel, text, mark, collected=None, line=None):
+    """Every `mark("ID")` (the profile's ids.mark) in one file, with where and how it is used.
+
+    With the profile's ids.line ("Polarion: {id}"), a test's docstring line naming
+    its id counts too, as kind "docstring-line": a repo may name the ids that way.
+    """
     text_id = mark_patterns(mark)[0]
     try:
         tree = ast.parse(text)
@@ -1151,6 +1187,16 @@ def scan_file(rel, text, mark, collected=None):
                  "kind": "unparsed"} for m in text_id.finditer(text)]
     parents = parent_map(tree)
     out, call_lines = [], set()
+    if line:
+        docs = [(n.body[0], n) for n in ast.walk(tree) if isinstance(n, DEFS + (ast.Module,)) and n.body
+                and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)
+                and isinstance(n.body[0].value.value, str)]
+        for m in id_line_pattern(line).finditer(text):
+            n = text.count("\n", 0, m.start(1)) + 1
+            owner = next((o for d, o in docs if d.lineno <= n <= d.end_lineno), None)
+            occ = {"id": m.group(1), "path": rel, "line": n, "kind": "docstring-line" if owner else "text"}
+            out.append(owner_fields(occ, rel, owner, parents, tree, collected) if owner else occ)
+            call_lines.add(n)
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and deco_name(node).split(".")[-2:] == ["mark", mark]
                 and node.args and isinstance(node.args[0], ast.Constant)
@@ -1161,14 +1207,7 @@ def scan_file(rel, text, mark, collected=None):
         kind, owner = locate(node, parents)
         occ = {"id": node.args[0].value, "path": rel, "line": node.args[0].lineno, "kind": kind}
         if owner is not None:
-            occ["test"] = rel if isinstance(owner, ast.Module) else node_id(rel, owner, parents)
-            occ["implemented"] = implemented(owner)
-            off = why_off(owner, parents, tree)
-            if off:
-                occ["disabled"] = off
-            if collected is not None:
-                occ["collected"] = any(c == occ["test"] or c.startswith(occ["test"] + "::")
-                                       for c in collected)
+            owner_fields(occ, rel, owner, parents, tree, collected)
         out.append(occ)
     text_lines = text.splitlines()
     for m in text_id.finditer(text):
@@ -1182,8 +1221,9 @@ def scan_file(rel, text, mark, collected=None):
     return out
 
 
-def scan_repo(repo, mark, collected=None):
-    """{polarion id: [occurrence]} for every `mark("ID")` in a checkout."""
+def scan_repo(repo, mark, collected=None, line=None):
+    """{polarion id: [occurrence]} for every `mark("ID")`, and ids.line docstring line, in a checkout."""
+    head = line.split("{id}")[0].strip() if line else None
     found = {}
     for root, dirs, files in os.walk(repo):
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS)
@@ -1193,9 +1233,9 @@ def scan_repo(repo, mark, collected=None):
             path = os.path.join(root, name)
             with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read()
-            if mark not in text:
+            if mark not in text and not (head and head in text):
                 continue
-            for occ in scan_file(os.path.relpath(path, repo).replace("\\", "/"), text, mark, collected):
+            for occ in scan_file(os.path.relpath(path, repo).replace("\\", "/"), text, mark, collected, line):
                 found.setdefault(occ["id"], []).append(occ)
     return found
 
@@ -1218,8 +1258,8 @@ def fmt_occ(o):
 
 
 def implemented_evidence(occurrences):
-    """Live markers on an implemented, enabled (and, if known, collected) test."""
-    return [o for o in occurrences if o["kind"] in LIVE_KINDS and o.get("implemented")
+    """Live markers, or ids.line docstring lines, on an implemented, enabled (and, if known, collected) test."""
+    return [o for o in occurrences if o["kind"] in LIVE_KINDS + ("docstring-line",) and o.get("implemented")
             and not o.get("disabled") and o.get("collected") is not False]
 
 
@@ -1461,7 +1501,7 @@ def cmd_ledger(a):
     inventory, inv_meta = {}, None
     if repo:
         collected = read_collected(a.collected) if a.collected else None
-        inventory = scan_repo(repo, prof["ids"]["mark"], collected)
+        inventory = scan_repo(repo, prof["ids"]["mark"], collected, prof["ids"]["line"])
         inv_meta = dict(repo_snapshot(repo, prof["repo"]["default_branch"]), collected_from=a.collected,
                         scanned=now(), ids=len(inventory))
         frozen = (manifest.get("tests_repo") or {}).get("commit")
@@ -1511,6 +1551,8 @@ def cmd_ledger(a):
                 row["flags"].append("live-marker-on-stub")
         elif row["existing"]:
             row["flags"].append("id-mentioned-in-code")
+            if implemented_evidence(row["existing"]):  # its ids.line on a test that runs
+                row["flags"].append("implemented-in-code")
         row["pse"] = normalize_pse(get("setup"), get("steps"), get("expected"), ex["steps_headers"])
         if via_case:
             links = [(pid, "self")]
@@ -2367,7 +2409,7 @@ def cmd_place(a):
     prof = load_profile(run)
     root = prof["repo"]["root"]
     repo = tests_repo(run, a.tests_repo, root)
-    inventory = scan_repo(repo, prof["ids"]["mark"])
+    inventory = scan_repo(repo, prof["ids"]["mark"], line=prof["ids"]["line"])
     head = git(repo, "rev-parse", "HEAD")
     rows = team_rows(ledger, team)
     candidates = candidate_folders(repo, roots)
@@ -2589,18 +2631,22 @@ def without_suffix(line, suffix):
     return line
 
 
-def build_module(text, tree, keep, strip, carrier, mark, suffix, jira_suffix="", marks=()):
+def build_module(text, tree, keep, strip, carrier, mark, suffix, jira_suffix="", marks=(), id_line=None, fields=()):
     """The module with only the tests in `keep` ({function: polarion id}), in the team's form.
 
     Drops decorators named in `strip`. With the "markers" carrier the id stays
     under the docstring's Markers:, as `mark("ID")`, and each def line ends
     with the profile's stubs.def_suffix; with "decorator" the stub gets
-    @pytest.mark.<mark>("ID"), and loses the Markers: entry and the suffix.
+    @pytest.mark.<mark>("ID"), and loses the Markers: entry and the suffix;
+    with "line" the docstring opens with its Jira line and then `id_line`
+    (ids.line, "Polarion: {id}"), and loses the Markers: entry.
     Each stub gets the profile's stubs.marks it lacks, right above its def,
-    and every `Jira: <url>` line ends with stubs.jira_suffix, once.
+    and every `Jira: <url>` line ends with stubs.jira_suffix, once. Its
+    docstring loses stub-generator's [TS-...] tag and the `fields`
+    (stubs.drop), and `__test__ = False` moves onto each stub.
     """
     src = text.splitlines()
-    drop, before, replace = set(), {}, {}
+    drop, before, after, replace = set(), {}, {}, {}
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test") \
                 and node not in keep:
@@ -2628,8 +2674,32 @@ def build_module(text, tree, keep, strip, carrier, mark, suffix, jira_suffix="",
         else:
             replace[func.lineno] = with_suffix(src[func.lineno - 1], suffix)
             entry, _ = entry_line(src, func, pid)
-            if entry and mark != CANONICAL_MARK:
+            if carrier == "line":
+                drop |= markers_entry_lines(src, func, pid)
+            elif entry and mark != CANONICAL_MARK:
                 replace[entry] = re.sub(r"\b%s\(" % CANONICAL_MARK, mark + "(", src[entry - 1], count=1)
+    for func, pid in keep.items():
+        doc = func.body[0] if func.body and isinstance(func.body[0], ast.Expr) else None
+        quotes = ('"""', "'''")
+        if not (doc and isinstance(doc.value, ast.Constant) and isinstance(doc.value.value, str)
+                and src[doc.lineno - 1].strip() in quotes and src[doc.end_lineno - 1].strip() in quotes):
+            continue  # ponytail: stub-generator's layout (quotes on their own lines) only
+        inner = range(doc.lineno + 1, doc.end_lineno)
+        lines = [replace.get(n, src[n - 1]) for n in inner if n not in drop]
+        drop |= set(inner)
+        before.setdefault(doc.end_lineno, []).extend(
+            stub_docstring(lines, pid, id_line if carrier == "line" else None, fields, jira_suffix))
+    # `__test__ = False` on each stub, not its class or module, so each one can be implemented alone.
+    named = {assigns_test_false(s) for s in ast.walk(tree)} - {None, ""}
+    for scope in [tree] + [n for n in tree.body if isinstance(n, ast.ClassDef)]:
+        drop |= {n for s in scope.body if assigns_test_false(s) == "" for n in range(s.lineno, s.end_lineno + 1)}
+    for func in keep:
+        cls = next((c for c in tree.body if isinstance(c, ast.ClassDef) and func in c.body), None)
+        if func.name in named or (cls and "%s.%s" % (cls.name, func.name) in named):
+            continue
+        indent = re.match(r"\s*", src[func.lineno - 1]).group(0)
+        after.setdefault(func.end_lineno, []).extend(["", ""][:1 if indent else 2] + [
+            "%s%s.__test__ = False" % (indent, func.name)])
     for func in keep:
         have = {deco_name(d).split(".")[-1] for d in func.decorator_list}
         indent = re.match(r"\s*", src[func.lineno - 1]).group(0)
@@ -2643,6 +2713,7 @@ def build_module(text, tree, keep, strip, carrier, mark, suffix, jira_suffix="",
             if jira_suffix and JIRA_LINE.match(line):
                 line = line.rstrip() + "  " + jira_suffix
             kept.append(line)
+        kept += after.get(i, [])
     body = "\n".join(x for x in kept if not re.match(r"import pytest\s*$", x))
     has_import = any(re.match(r"import pytest\s*$", x) for x in kept)
     if "pytest." not in body:
@@ -2667,18 +2738,53 @@ def build_module(text, tree, keep, strip, carrier, mark, suffix, jira_suffix="",
 JIRA_LINE = re.compile(r"^\s*Jira:\s*https?://\S+\s*$")  # a Jira line with nothing after its URL
 
 
-def stub_ids(func, carrier, mark):
+def doc_field(lines, name):
+    """(the lines of a docstring field, the rest): a field runs on to the next field or a blank line."""
+    field, rest, inside = [], [], False
+    for x in lines:
+        m = FIELD.match(x)
+        if m or not x.strip():
+            inside = bool(m) and m.group(1) == name
+        (field if inside else rest).append(x)
+    return field, rest
+
+
+def stub_docstring(lines, pid, id_line=None, fields=(), jira_suffix=""):
+    """A stub docstring's inside lines in the team's form (see build_module)."""
+    for name in fields:
+        lines = doc_field(lines, name)[1]
+    out = [TEST_ID_TAG.sub("", x) for x in lines]
+    out = [x.rstrip() + "  " + jira_suffix if jira_suffix and JIRA_LINE.match(x) else x for x in out]
+    if id_line:
+        jira, rest = doc_field(out, "Jira")
+        indent = re.match(r"\s*", (jira or [x for x in out if x.strip()] or [""])[0]).group(0)
+        while rest and not rest[0].strip():
+            rest.pop(0)
+        out = [x for x in jira if x.strip()] + [indent + id_line.replace("{id}", pid)] + ([""] + rest if rest else [])
+    out = [x for i, x in enumerate(out) if x.strip() or (i and out[i - 1].strip())]  # one blank between fields
+    while out and not out[-1].strip():
+        out.pop()
+    return out
+
+
+def stub_ids(func, carrier, mark, id_line=None):
     """The Polarion ids a packaged stub carries, the way the profile's ids put them."""
     if carrier == "decorator":
         return [d.args[0].value for d in func.decorator_list
                 if isinstance(d, ast.Call) and deco_name(d).split(".")[-2:] == ["mark", mark] and d.args
                 and isinstance(d.args[0], ast.Constant)]
+    if carrier == "line":
+        return id_line_pattern(id_line).findall(ast.get_docstring(func) or "")
     return mark_patterns(mark)[1].findall(std_validator().markers_block(ast.get_docstring(func) or ""))
 
 
-def check_module(text, expected, rows, registered, strict, ids, stubs=None):
-    """Problems with one packaged module (`ids` and `stubs`: the profile's): [str]."""
-    stubs = stubs or {"jira_suffix": "", "marks": []}
+def check_module(text, expected, rows, registered, strict, ids, stubs=None, sources=None):
+    """Problems with one packaged module (`ids` and `stubs`: the profile's): [str].
+
+    `sources` ({polarion id: the stub's Source: lines}) stands in for a Source:
+    field the profile drops from the docstring (stubs.drop) and puts in the PR body.
+    """
+    stubs = stubs or {"jira_suffix": "", "marks": [], "drop": []}
     carrier, mark = ids["stub_carrier"], ids["mark"]
     validate = std_validator()
     try:
@@ -2699,11 +2805,11 @@ def check_module(text, expected, rows, registered, strict, ids, stubs=None):
         lacking = [m for m in stubs["marks"] if m not in {deco_name(d).split(".")[-1] for d in func.decorator_list}]
         if lacking:
             errs.append("%s: lacks %s (stubs.marks)" % (where, ", ".join("@pytest.mark." + m for m in lacking)))
-        pids = stub_ids(func, carrier, mark)
+        pids = stub_ids(func, carrier, mark, ids.get("line"))
         if len(pids) != 1:
             errs.append("%s: needs exactly one Polarion id (%s), found %d" % (
-                where, "@pytest.mark.%s" % mark if carrier == "decorator" else '`- %s("ID")` under Markers:' % mark,
-                len(pids)))
+                where, "@pytest.mark.%s" % mark if carrier == "decorator" else "a `%s` line" % ids["line"]
+                if carrier == "line" else '`- %s("ID")` under Markers:' % mark, len(pids)))
             continue
         pid = pids[0]
         found.append(pid)
@@ -2715,7 +2821,11 @@ def check_module(text, expected, rows, registered, strict, ids, stubs=None):
             errs.append("%s: no `Jira: %s` line for its own requirement" % (where, url))
         if len(validate.REFERENCE_LINE.findall(doc)) != 1:
             errs.append("%s: needs exactly one STP:/Jira: line" % where)
-        problem = validate.source_problem(doc, {"source_pse": rows[pid]["pse"]["source"],
+        kept = [f for f in stubs.get("drop", ()) if doc_field(doc.splitlines(), f)[0]]
+        if kept:
+            errs.append("%s: keeps %s (stubs.drop)" % (where, ", ".join(f + ":" for f in kept)))
+        moved = "Source" in stubs.get("drop", ())
+        problem = validate.source_problem((sources or {}).get(pid, "") if moved else doc, {"source_pse": rows[pid]["pse"]["source"],
                                                 "source_missing": rows[pid]["pse"]["missing"],
                                                 "review_note": rows[pid]["decision"].get("pse_note")})
         if problem:
@@ -2726,7 +2836,7 @@ def check_module(text, expected, rows, registered, strict, ids, stubs=None):
     m = ids["sync"] and re.search(ids["sync"], text)
     if m and carrier != "decorator":
         errs.append("a live `%s` matches the repo's sync (ids.sync), so merging it would mark the case automated; "
-                    "the profile keeps the id under Markers:" % m.group(0))
+                    "the profile keeps the id in the docstring" % m.group(0))
     for name in sorted(set(re.findall(r"pytest\.mark\.(\w+)", text))):
         if strict and name not in registered:
             errs.append("@pytest.mark.%s is not registered and the repo runs --strict-markers" % name)
@@ -2778,7 +2888,7 @@ def cmd_package(a):
     if os.path.isdir(out_dir):
         shutil.rmtree(out_dir)
     errors, files, seen, removed = [], [], {}, set()
-    existing = scan_repo(repo, mark)
+    existing = scan_repo(repo, mark, line=ids["line"])
     canonical = mark_patterns(CANONICAL_MARK)[1]
     for stub in sorted(glob_py(stub_dir)):
         with open(stub, encoding="utf-8") as f:
@@ -2804,11 +2914,14 @@ def cmd_package(a):
         for folder, members in groups.items():
             target = "%s/%s" % (folder, name)
             module = build_module(text, tree, dict(members), strip, carrier, mark, suffix,
-                                  prof["stubs"]["jira_suffix"], prof["stubs"]["marks"])
+                                  prof["stubs"]["jira_suffix"], prof["stubs"]["marks"], ids["line"],
+                                  prof["stubs"]["drop"])
+            sources = {p: "\n".join(doc_field((ast.get_docstring(f) or "").splitlines(), "Source")[0])
+                       for f, p in members}
             # Only an older stub still carries one: stub-generator no longer emits it.
             removed |= strip & {deco_name(d).split(".")[-1] for f, _ in members for d in f.decorator_list}
             expected = {p for _, p in members}
-            errs = check_module(module, expected, rows, registered, strict, ids, prof["stubs"])
+            errs = check_module(module, expected, rows, registered, strict, ids, prof["stubs"], sources)
             if target in [f["path"] for f in files]:
                 errs.append("two stub modules would both become %s: pass a different --module" % target)
             if os.path.exists(os.path.join(repo, target)):
@@ -2830,11 +2943,13 @@ def cmd_package(a):
             mod_tree = ast.parse(module) if not errs else None
             tests = []
             for func, cls in (test_functions(mod_tree) if mod_tree else []):
-                pid = stub_ids(func, carrier, mark)[0]
+                pid = stub_ids(func, carrier, mark, ids["line"])[0]
                 node = "%s::%s%s" % (target, cls.name + "::" if cls else "", func.name)
                 tests.append({"node": node, "polarion_id": pid,
                               "jira_url": rows[pid]["decision"].get("chosen_jira") or rows[pid]["jira_url"],
                               "decided": stub_inputs(rows[pid])})
+                if "Source" in prof["stubs"]["drop"] and sources.get(pid):  # the PR body carries it
+                    tests[-1]["source_note"] = " ".join(sources[pid].split()).split("Source:", 1)[1].strip()
                 rows[pid]["package"] = {"path": target, "node": node, "carrier": carrier}
             files.append({"path": target, "source": stub, "tests": tests})
     for pid in sorted(set(rows) - set(seen)):
@@ -2902,7 +3017,7 @@ def cmd_stage(a):
     if git(co, "rev-parse", "--verify", "-q", "refs/heads/" + branch):
         raise Problem("branch %s already exists in %s" % (branch, co))
     # Re-run the inventory against the new base: the repo may have moved.
-    inventory = scan_repo(co, prof["ids"]["mark"])
+    inventory = scan_repo(co, prof["ids"]["mark"], line=prof["ids"]["line"])
     by_id = {r["polarion_id"]: r for r in team_rows(ledger, team)}
     errors = []
     paths = [f["path"] for f in manifest["files"]]
@@ -2970,8 +3085,9 @@ def pr_body(ledger, team, manifest, base, results, prof):
            "Tracking: %s" % manifest["tracking_jira"], "",
            "These are **design stubs** (Phase 1, `__test__ = False`), not tests that run. Each one "
            "carries a Polarion test case that was not automated, its own Jira requirement, and its "
-           "steps from Polarion; a `Source:` line marks any section that Polarion lacked and "
-           "QualityFlow proposed.", "",
+           "steps from Polarion; %s marks any section that Polarion lacked and QualityFlow proposed."
+           % ("a note under *Where the stubs differ from Polarion*" if "Source" in prof["stubs"]["drop"]
+              else "a `Source:` line"), "",
            "| Polarion | Jira requirement | Stub | Decision |", "|---|---|---|---|"]
     for t in tests:
         d = by_id[t["polarion_id"]]["decision"]
@@ -2982,6 +3098,10 @@ def pr_body(ledger, team, manifest, base, results, prof):
     mark, suffix = manifest["mark"], prof["stubs"]["def_suffix"]
     if manifest["carrier"] == "decorator":
         out.append("- Each stub carries its case's real `@pytest.mark.%s(\"ID\")`." % mark)
+    elif manifest["carrier"] == "line":
+        out.append("- Each stub's docstring opens with its Jira link and `%s`, with no live `@pytest.mark.%s`: "
+                   "the Phase 2 PR that implements a test adds what the repo's rules then ask for."
+                   % (prof["ids"]["line"].replace("{id}", "ID"), mark))
     else:
         out.append("- Each stub lists its Polarion ID under its docstring `Markers:` as `%s(\"ID\")`, with no "
                    "live `@pytest.mark.%s` yet: the Phase 2 PR that implements a test turns the entry into "
@@ -2990,6 +3110,11 @@ def pr_body(ledger, team, manifest, base, results, prof):
     if manifest["stripped_markers"]:
         out.append("- Removed `@pytest.mark.%s`: this repository runs pytest with `--strict-markers` "
                    "and does not register it." % ", ".join(manifest["stripped_markers"]))
+    notes = [t for t in tests if t.get("source_note")]
+    if notes:
+        out += ["", "### Where the stubs differ from Polarion", ""]
+        out += ["- **%s** (`%s`): %s" % (t["polarion_id"], t["node"].split("::")[-1], t["source_note"])
+                for t in notes]
     out += ["", "### Validation", "",
             "- QualityFlow package checks passed: syntax, every stub excluded from collection, docstring "
             "only, one Polarion ID and its own `Jira:` line per stub, no duplicate IDs against base "
@@ -3022,13 +3147,13 @@ def cmd_record_pr(a):
     rows = [r for r in ledger["rows"] if r.get("team") == a.team and r.get("stage")]
     if not rows:
         raise Problem("no staged case for team %s" % a.team)
-    inventory = scan_repo(a.checkout, ids["mark"]) if a.checkout else {}
+    inventory = scan_repo(a.checkout, ids["mark"], line=ids["line"]) if a.checkout else {}
     problems = []
     for r in rows:
         r["pr"] = {"url": a.url, "state": a.state, "commit": a.commit, "recorded": now()}
         if a.checkout:
             occ = inventory.get(r["polarion_id"], [])
-            where = [o for o in occ if o["kind"] == "markers-entry" or o["kind"] in LIVE_KINDS]
+            where = [o for o in occ if o["kind"] in ("markers-entry", "docstring-line") or o["kind"] in LIVE_KINDS]
             r["stub_location"] = ["%s:%s" % (o["path"], o["line"]) for o in where]
             if not where:
                 problems.append("%s: no stub carrying it in %s" % (r["polarion_id"], a.checkout))
@@ -3104,7 +3229,7 @@ def propose(r, inventory, sync_verified, prof):
         else:
             p["reason"] = ("attach the ID to %s first" if d.get("attach_id") == "yes" else
                            "covered by %s without its ID: the team decides attach or retire") % test
-    elif any(o["kind"] == "markers-entry" or o["kind"] in LIVE_KINDS for o in occ):
+    elif any(o["kind"] in ("markers-entry", "docstring-line") or o["kind"] in LIVE_KINDS for o in occ):
         p["reason"] = ("stub only (an end-state gap): it stays active until a Phase 2 test with the "
                        "real ID is merged")
     else:
@@ -3118,7 +3243,7 @@ def cmd_reconcile(a):
     ledger = load_ledger(run)
     prof = load_profile(run)
     repo = tests_repo(run, a.tests_repo, prof["repo"]["root"])
-    inventory = scan_repo(repo, prof["ids"]["mark"])
+    inventory = scan_repo(repo, prof["ids"]["mark"], line=prof["ids"]["line"])
     head = git(repo, "rev-parse", "HEAD")
     canon = canon_of(prof, "automation")
     automated = prof["end_state"]["automated"].get("automation")
@@ -3381,9 +3506,10 @@ def fixtures():
                   "jira_hosts": ["jira-old.example.com"], "jira_projects": ["ALPHA"]},
         "repo": {"slug": "example/alpha-tests", "default_branch": "main", "root": "tests", "framework": "pytest",
                  "pr_url": "https://github.com/{slug}/pull/{n}"},
-        "ids": {"mark": "polarion", "stub_carrier": "markers",
+        "ids": {"mark": "polarion", "stub_carrier": "markers", "line": "Polarion: {id}",
                 "sync": "(?i)pytest.mark.polarion.*?[A-Z][A-Z0-9_]*-[0-9]+"},
-        "stubs": {"def_suffix": "# noqa: X100", "jira_suffix": "# <skip-link-check>", "marks": ["manual"]},
+        "stubs": {"def_suffix": "# noqa: X100", "jira_suffix": "# <skip-link-check>", "marks": ["manual"],
+                  "drop": []},
         "scenarios": {"label": {"tier": "Tier 2"}},
         "checks": [{"run": [py, "-c", "import ast, sys; [ast.parse(open(p).read()) for p in sys.argv[1:]]",
                             "{files}"], "ok": [0]}],
@@ -3412,8 +3538,8 @@ def fixtures():
                   "jira_projects": ["BETA"]},
         "repo": {"slug": "example/beta-suite", "default_branch": "trunk", "root": "suite", "framework": "pytest",
                  "pr_url": "https://gitlab.example.com/{slug}/-/merge_requests/{n}"},
-        "ids": {"mark": "tc_id", "stub_carrier": "decorator", "sync": None},
-        "stubs": {"def_suffix": "", "jira_suffix": "", "marks": []},
+        "ids": {"mark": "tc_id", "stub_carrier": "decorator", "line": None, "sync": None},
+        "stubs": {"def_suffix": "", "jira_suffix": "", "marks": [], "drop": ["Priority"]},
         "scenarios": {"label": {"test_type": "functional"}},
         "checks": [{"run": [py, "-c", "import sys; sys.exit(5)", "{files}"], "ok": [5]}],
         "pr": {"branch": "migrate/{batch}/{team}", "notes": []},
@@ -3699,6 +3825,25 @@ def self_test(tmp):
         == "    def test_x(self):  # noqa: E501"
     assert with_suffix(with_suffix("    def test_x(self):", "# see the plan"), "# see the plan") \
         == "    def test_x(self):  # see the plan"
+    # A team's form: Jira line, id line, then the description; Priority and Source left out; no [TS-...].
+    lines = ["        Test that it works. [TS-PROJ-1-001]", "", "        Priority: P2",
+             "        Jira: https://j.example.com/browse/PROJ-1  # skip",
+             "        Source: Polarion PROJ-2 lists no steps; the Steps below are", "            proposed.", "",
+             "        Markers:", "            - ipv4", "", "        Steps:", "            1. Act"]
+    assert stub_docstring(lines, "PROJ-2", "Polarion: {id}", ["Priority", "Source"]) == [
+        "        Jira: https://j.example.com/browse/PROJ-1  # skip", "        Polarion: PROJ-2", "",
+        "        Test that it works.", "", "        Markers:", "            - ipv4", "", "        Steps:",
+        "            1. Act"]
+    assert stub_docstring(lines, "PROJ-2")[0] == "        Test that it works." and len(stub_docstring(lines, "PROJ-2")) == 12
+    # A repo that names ids by a docstring line: found with ids.line, evidence only on a test that runs.
+    src = ('class TestX:\n    def test_a(self, server):\n        """\n        Polarion: PROJ-7\n        """\n'
+           '        assert server\n\n    def test_b(self):\n        """\n        Polarion: PROJ-8\n        """\n\n'
+           '    test_b.__test__ = False\n')
+    occ = {o["id"]: o for o in scan_file("t.py", src, "polarion", line="Polarion: {id}")}
+    assert occ["PROJ-7"]["kind"] == "docstring-line" and implemented_evidence([occ["PROJ-7"]]), occ
+    assert occ["PROJ-8"]["test"] == "t.py::TestX::test_b" and not implemented_evidence([occ["PROJ-8"]]), occ
+    assert scan_file("t.py", src, "polarion") == [] and id_line_pattern("Polarion: {id}").findall(src) \
+        == ["PROJ-7", "PROJ-8"]
     assert context_signals({"prs": [{"url": "u1", "reverted_by": "not checked"},
                                     {"url": "u2", "reverted_by": "https://github.com/example/r/pull/9"}]}) \
         == ["PR u2 reverted by https://github.com/example/r/pull/9"]
@@ -4115,7 +4260,8 @@ def self_test(tmp):
                 module = f.read()
             with open(run_file(run, "package", "web", upload), encoding="utf-8") as f:
                 other = f.read()
-            assert "qf_test_id" not in module and '"%s"' % pid(1) not in module and "__test__ = False" in module
+            assert "qf_test_id" not in module and '"%s"' % pid(1) not in module and "[TS-" not in module
+            assert "    test_feature_a.__test__ = False" in module and "\n    __test__ = False\n" not in module, module
             # The profile's marks sit right above each def; its Jira suffix ends every Jira line, once.
             marks = "".join("    @pytest.mark.%s\n" % m for m in P["stubs"]["marks"])
             jira = [x for x in module.splitlines() if x.strip().startswith("Jira:")]
@@ -4127,6 +4273,10 @@ def self_test(tmp):
                 if suffix:  # kept where stub-generator wrote it, added where it did not: once each
                     assert "def test_feature_a(self):  %s" % suffix in module and module.count(suffix) == 1
                     assert "def test_plug_device_cold(self):  %s" % suffix in other
+            elif how == "line":  # the docstring opens with the Jira line, then the id line
+                assert re.search(r'def test_feature_a\(self\):.*\n        """\n        Jira: %s.*\n        Polarion: %s\n\n'
+                                 r'        Test that it works\.\n' % (re.escape(jurl(50001)), pid(6)), module), module
+                assert "Markers:" not in module and "Source:" not in module and "@pytest.mark.%s(" % M not in module
             else:
                 assert '    @pytest.mark.%s("%s")\n%s    def test_feature_a(self):\n' % (M, pid(6), marks) in module, module
                 assert "Markers:" not in module and "import pytest" in module and not (suffix and suffix in module)
@@ -4137,6 +4287,14 @@ def self_test(tmp):
         # The other carrier, frozen into the run, then the profile's own again.
         refreeze(run, {"ids.stub_carrier": "decorator" if carrier == "markers" else "markers"})
         _, other = package("decorator" if carrier == "markers" else "markers")
+        # The line carrier, with Priority and Source left out: the Source note goes to the PR body.
+        refreeze(run, {"ids.stub_carrier": "line", "ids.line": "Polarion: {id}", "stubs.drop": ["Priority", "Source"]})
+        lpm, _ = package("line")
+        note = {t["polarion_id"]: t.get("source_note") for f in lpm["files"] for t in f["tests"]}
+        assert note[pid(6)].startswith("Polarion %s lists no preconditions" % pid(6)) and not note[pid(1)], note
+        body = pr_body(load_ledger(run), "web", lpm, "0" * 40, [], load_profile(run))
+        assert "### Where the stubs differ from Polarion" in body and "`Polarion: ID`" in body, body
+        assert "**%s** (`test_feature_a`): Polarion %s lists no" % (pid(6), pid(6)) in body, body
         ok("profile", run, prof_file)
         # A live marker on a stub that keeps its ID in the docstring is refused where the repo syncs it.
         rows_by = {pid(6): next(r for r in load_ledger(run)["rows"]
