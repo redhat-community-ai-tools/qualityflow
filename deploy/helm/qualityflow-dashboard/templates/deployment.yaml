@@ -171,6 +171,8 @@ spec:
             {{- if gt $rc 0 }}
             - name: repos
               mountPath: /repos
+            - name: go-cache
+              mountPath: /cache
             {{- end }}
             {{- if gt $rc 0 }}
             - name: sa-token
@@ -209,8 +211,14 @@ spec:
             - name: config
               mountPath: /data/config
               readOnly: true
+            # Read-only: code a run left in a checkout would run in a later
+            # run, with that person's credentials. A run that writes tests
+            # gets its own copy (pipeline_runner._private_checkouts).
             - name: repos
               mountPath: /repos
+              readOnly: true
+            - name: go-cache
+              mountPath: /cache
             - name: run-{{ add $i 1 }}-tmp
               mountPath: /tmp
             # Its own, not the one the pod's containers share.
@@ -274,6 +282,8 @@ spec:
         {{- end }}
         {{- if gt $rc 0 }}
         - name: repos
+          emptyDir: {}
+        - name: go-cache
           emptyDir: {}
         {{- range $i := until $rc }}
         - name: run-{{ add $i 1 }}-tmp

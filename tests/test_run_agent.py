@@ -403,11 +403,16 @@ def test_the_chart_gives_a_run_container_nothing_of_the_dashboards():
         secrets = [e["name"] for e in run["env"] if "valueFrom" in e]
         assert secrets == ["QF_RUN_AGENT_TOKEN"]
         mounts = {m["name"]: m for m in run["volumeMounts"]}
-        assert sorted(mounts) == ["config", "outputs", "repos", f"{name}-shm", f"{name}-tmp"]
+        assert sorted(mounts) == ["config", "go-cache", "outputs", "repos", f"{name}-shm", f"{name}-tmp"]
         assert mounts["config"]["readOnly"] is True and mounts[f"{name}-tmp"]["mountPath"] == "/tmp"
+        # Code a run left in a checkout would run in a later run, with its credentials.
+        assert mounts["repos"]["readOnly"] is True and not mounts["go-cache"].get("readOnly")
         # /dev/shm is otherwise one tmpfs for the whole pod: a run's own, and emptied like /tmp.
         assert mounts[f"{name}-shm"]["mountPath"] == "/dev/shm"
         assert {e["name"]: e.get("value") for e in run["env"]}["QF_RUN_SCRATCH_DIRS"] == "/tmp:/dev/shm"
     for name in ("qualityflow-dashboard", "oauth-proxy"):  # the two that use the token still get it
         assert "sa-token" in [m["name"] for m in containers[name]["volumeMounts"]]
-    assert "repos" in [m["name"] for m in containers["qualityflow-dashboard"]["volumeMounts"]]
+    dashboard = {m["name"]: m for m in containers["qualityflow-dashboard"]["volumeMounts"]}
+    assert not dashboard["repos"].get("readOnly") and "go-cache" in dashboard  # it clones and warms them
+    assert {config[k] for k in ("GOCACHE", "GOMODCACHE", "GOPLSCACHE")} == {
+        "/cache/go-build", "/cache/go-mod", "/cache/gopls"}  # not under the read-only checkouts

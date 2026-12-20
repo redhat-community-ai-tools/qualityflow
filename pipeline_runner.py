@@ -161,6 +161,36 @@ def _check_outputs_aligned():
             "the runner." % (outputs, native, native))
 
 
+# A checkout's own caches and environments: never copied (a run builds its own).
+_COPY_SKIP = shutil.ignore_patterns(".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
+                                    ".ruff_cache", ".tox")
+
+
+def _private_checkouts(tmpdir, env, names):
+    """{variable: a writable copy in tmpdir} for each checkout in `names` this run cannot write.
+
+    /generate-tests writes its tests into the tests repo's checkout and collects
+    them there, which runs the repo's conftest.py. A run container mounts the
+    shared checkouts read-only (issue 213): code a run left in one would run
+    in a later run, with that person's credentials. So such a run gets its own
+    copy, gone with the run. A checkout the run can write (a laptop) is used in
+    place, as before. The copy has no virtualenv: one in a shared checkout may
+    be a run's leftover, so collection builds its own (`uv run`)."""
+    out = {}
+    for name in names:
+        src = env.get(name, "")
+        if not src or not os.path.isdir(src) or os.access(src, os.W_OK):
+            continue
+        dst = Path(tmpdir, "checkouts", name)
+        shutil.copytree(src, dst, symlinks=True, ignore=_COPY_SKIP)
+        for d, _, files in os.walk(dst):  # a read-only mount's modes come along with the files
+            for p in [d] + [os.path.join(d, f) for f in files]:
+                if not os.path.islink(p):
+                    os.chmod(p, os.stat(p).st_mode | 0o200)
+        out[name] = str(dst)
+    return out
+
+
 def _env_for(creds, isolate=False):
     """Subprocess env for the `claude`/`agent` CLI: the process's own env, with
     the calling user's Jira/GitHub/Cursor identity overlaid when given (a
@@ -876,6 +906,9 @@ def run_phase(model, jira_id, phase, creds=None, runtime=None, isolate=False,
         env = _env_for(creds, isolate)
         if repositories is not None:
             env = scoped_environment(repositories, env)
+        if phase == "codegen":
+            from config.repository_overlay import tests_checkout_vars
+            env.update(_private_checkouts(tmpdir, env, tests_checkout_vars(ROOT, jira_id)))
         # Per-user Vertex PROJECT, not just the per-user credential. The ADC
         # says who you are; the project in the request path says whose quota and
         # bill the call lands on. Leaving the project pod-wide meant every

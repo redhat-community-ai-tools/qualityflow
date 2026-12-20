@@ -59,20 +59,37 @@ def scoped_environment(repositories, env):
     return {**{k: v for k, v in env.items() if not k.endswith('_REPO_PATH')}, **selected}
 
 
+def _project(root, jira_id):
+    routing = yaml.safe_load((root / 'config/routing.yaml').read_text())
+    for route in routing.get('routes', []):
+        if (jira_id.split('-')[0] in route.get('jira_prefixes', []) or any(
+                jira_id.startswith(repo.replace('/', '-') + '-') for repo in route.get('github_repos', []))):
+            return route['project']
+    return routing.get('default_project')
+
+
 def for_ticket(root, jira_id):
     """Runner lookup; canonical GitHub IDs use owner-repo-number."""
     root = Path(root)
     overlay = root / 'outputs' / jira_id / 'repositories.overlay.yaml'
     if not overlay.exists():
         return None
-    routing = yaml.safe_load((root / 'config/routing.yaml').read_text())
-    project = routing.get('default_project')
-    for route in routing.get('routes', []):
-        if (jira_id.split('-')[0] in route.get('jira_prefixes', []) or any(
-                jira_id.startswith(repo.replace('/', '-') + '-') for repo in route.get('github_repos', []))):
-            project = route['project']
-            break
+    project = _project(root, jira_id)
     if not project:
         raise ValueError(f'Cannot resolve repository overlay for {jira_id}: no project route')
     repos = yaml.safe_load((root / 'config/projects' / project / 'repositories.yaml').read_text())
     return apply_overlay(repos, overlay)
+
+
+def tests_checkout_vars(root, jira_id):
+    """The variables naming the checkouts /generate-tests writes into: the
+    primary repo's and the tier2 repo's (SOURCE_REPO_PATH for an unrouted ticket)."""
+    root = Path(root)
+    repos = for_ticket(root, jira_id)
+    if repos is None:
+        project = _project(root, jira_id)
+        path = root / 'config/projects' / str(project) / 'repositories.yaml'
+        repos = yaml.safe_load(path.read_text()) if project and path.exists() else {}
+    names = [r.get('local_path_env') for key in ('primary_repo', 'tier2_repo')
+             if isinstance(r := (repos or {}).get(key), dict)]
+    return [n for n in names if n] or ['SOURCE_REPO_PATH']

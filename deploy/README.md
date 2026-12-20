@@ -222,7 +222,8 @@ container. N is how many runs can go at once.
 | The dashboard's Secret (team key, login and session secrets) | Kept out of the run's environment and `/proc` | Not in the container at all |
 | The pod's service-account token | Readable | Not mounted |
 | What a run leaves behind (a process, a `gh` login, a file in `/tmp`) | Stays for the next run | Removed after every run; the container's own files are read-only |
-| Other tickets' outputs, and the repo checkouts | Writable | Writable (unchanged) |
+| The repo checkouts | Writable | Read-only; a run that writes tests gets its own copy |
+| Other tickets' outputs | Writable | Writable (unchanged) |
 
 How it works: each run container starts one process, the run agent (`run_agent.py`), which
 listens on localhost. The dashboard hands it a run with the clicking member's credentials;
@@ -245,13 +246,25 @@ To turn it on:
 - The repo checkouts move to a volume every container mounts (`QF_REPOS_DIR=/repos`), so
   the first start clones them again.
 
-What it does not change: every run still writes the same outputs volume and the same
-checkouts. A run can alter another ticket's files. It can also plant code in a checkout
-that a later run executes (collecting generated tests runs the repo's `conftest.py`),
-and that code would run with the later run's credentials. Run containers stop a run from
-reading another run's credentials directly; they do not stop this indirect way. Closing
-it takes checkouts a run cannot write (a private copy per run) or a volume per run (a
-Kubernetes Job per run).
+The checkouts are read-only in a run container. Otherwise a run could leave code in one
+that a later run executes with that person's credentials: collecting generated tests runs
+the repo's `conftest.py`. Test generation is the one step that writes into a checkout (it
+writes its tests there and collects them), so that run gets a private copy of the tests
+repo's checkout (`primary_repo`, and `tier2_repo` when set), which goes away with the run.
+The copy leaves out any virtualenv in the shared checkout, so collection builds its own
+(`uv run`, with the repo's `uv.lock`); the generated tests reach the PR from the outputs
+volume as before. The dashboard keeps the checkouts up to date, and a run can no longer
+leave one with local changes, which stopped it from being updated.
+
+Go's build, module and language-server caches are on a volume of their own that every
+container writes (`/cache`). A run can change what is there; nothing QualityFlow runs
+executes compiled Go code (`go vet` and `go test -c` only), so a changed cache can mislead
+an answer, not run code in a later run.
+
+What it does not change: every run still writes the same outputs volume, so a run can
+alter another ticket's files, its approvals included. Closing that takes outputs a run
+cannot write outside its own ticket (the dashboard writing back what the run produced) or
+a volume per run (a Kubernetes Job per run).
 
 How much memory: give a run container what the dashboard had for runs. Measured on a
 project with large Go repos: a review peaked near 0.9 GB, and generating an STP, which
@@ -262,8 +275,9 @@ is the dashboard's own limit, 8Gi.
 
 What it costs: each run container reserves its own memory, and a run starts from an empty
 `HOME`, so a tool that caches there is fetched again on every run (the Jira MCP server
-that `uvx` downloads, for one). Go's build and language-server caches are kept next to
-the checkouts instead, so the cache the dashboard warms while idle still serves runs.
+that `uvx` downloads, for one). Go's caches are shared instead (above), so the cache the
+dashboard warms while idle still serves runs. Test generation also builds the tests
+repo's Python environment again on every run.
 
 The image ships the GitHub CLI (`gh`, pinned by version and digest): the past-signers
 lookup and the PR skills use it, with the clicking member's own token.

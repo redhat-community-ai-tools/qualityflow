@@ -37,12 +37,15 @@ data:
   # The checkouts the dashboard clones and the runs read: on a volume every
   # container mounts.
   QF_REPOS_DIR: /repos
-  # Go's and gopls's caches next to the checkouts, so the cache the dashboard
-  # warms while idle is the one a run's language server starts from. (A run's
-  # HOME is emptied after every run.)
-  GOCACHE: /repos/.cache/go-build
-  GOMODCACHE: /repos/.cache/go-mod
-  GOPLSCACHE: /repos/.cache/gopls
+  # Go's and gopls's caches on a volume every container writes, so the cache
+  # the dashboard warms while idle is the one a run's language server starts
+  # from. (A run's HOME is emptied after every run, and the checkouts are
+  # read-only to runs.) Shared and writable: nothing QualityFlow runs executes
+  # compiled Go code (`go vet`, `go test -c`), so a run that tampers with them
+  # can mislead an answer, not run code in a later run.
+  GOCACHE: /cache/go-build
+  GOMODCACHE: /cache/go-mod
+  GOPLSCACHE: /cache/gopls
   {{- end }}
   {{- $a := .Values.auth }}
   {{- if not (or $a.apiKey $a.existingSecret .Values.oidc.enabled $a.jira $a.githubOrg $a.personalKeysSecret $a.openshiftLogin.enabled) }}
