@@ -395,7 +395,7 @@ scenarios:
     requirement_ids: ["{REQ_OR_JIRA_ID}", ...]   # NEW in v2.1: full requirement reference list, copied verbatim from the STP scenario
     stp_scenario_id: "TS-{NN}"                   # NEW in v2.1: the STP scenario this implements, copied from the STP heading
     external_id: "{SOURCE_ID}"                   # optional — scenario-list input, copied verbatim
-    polarion_id: "{POLARION_ID}"                 # optional — the stub lists it under Markers: as polarion("{POLARION_ID}")
+    polarion_id: "{POLARION_ID}"                 # optional — the stub lists it under Markers: as polarion("{POLARION_ID}"); a list when one test checks what several cases share
     source_pse: "{complete|partial|missing}"     # optional — scenario-list input; not complete = the stub flags proposed PSE
     source_missing: ["preconditions"]            # optional — the sections the source lacked; the stub's Source: line names them
     step_results: [{step: "...", expected: "..."}]  # optional — each step's own expected result -> that step's validation

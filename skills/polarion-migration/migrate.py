@@ -2023,6 +2023,17 @@ def fill_value(column, value):
     return v
 
 
+def case_ids(value):
+    """An STD scenario's polarion_id as a list: one case's id, or several when a test checks what
+    several cases share."""
+    return [value] if isinstance(value, str) and value else [v for v in value or [] if isinstance(v, str) and v]
+
+
+def case_jira(row):
+    """The Jira requirement a case's stubs link: the team's choice, else the one traced from Polarion."""
+    return (row.get("decision") or {}).get("chosen_jira") or row.get("jira_url")
+
+
 def stub_inputs(row):
     """The parts of a team's decision that its packaged stub was built from."""
     d = row.get("decision") or {}
@@ -2632,7 +2643,9 @@ def without_suffix(line, suffix):
 
 
 def build_module(text, tree, keep, strip, carrier, mark, suffix, jira_suffix="", marks=(), id_line=None, fields=()):
-    """The module with only the tests in `keep` ({function: polarion id}), in the team's form.
+    """The module with only the tests in `keep` ({function: [polarion id, ...]}), in the team's form.
+
+    A test carries every case it checks: one decorator, Markers: entry or ids.line line each.
 
     Drops decorators named in `strip`. With the "markers" carrier the id stays
     under the docstring's Markers:, as `mark("ID")`, and each def line ends
@@ -2661,24 +2674,24 @@ def build_module(text, tree, keep, strip, carrier, mark, suffix, jira_suffix="",
             for t in tests:
                 if t not in keep:
                     drop |= span(t)
-    for func, pid in keep.items():
+    for func, pids in keep.items():
         for d in func.decorator_list:
             if deco_name(d).split(".")[-1] in strip:
                 drop |= set(range(d.lineno, d.end_lineno + 1))
         if carrier == "decorator":
             first = min(span(func) - drop) if span(func) - drop else func.lineno
             indent = re.match(r"\s*", src[func.lineno - 1]).group(0)
-            before.setdefault(first, []).append('%s@pytest.mark.%s("%s")' % (indent, mark, pid))
-            drop |= markers_entry_lines(src, func, pid)
+            before.setdefault(first, []).extend('%s@pytest.mark.%s("%s")' % (indent, mark, p) for p in pids)
             replace[func.lineno] = without_suffix(src[func.lineno - 1], suffix)
         else:
             replace[func.lineno] = with_suffix(src[func.lineno - 1], suffix)
+        for pid in pids:
             entry, _ = entry_line(src, func, pid)
-            if carrier == "line":
+            if carrier in ("decorator", "line"):
                 drop |= markers_entry_lines(src, func, pid)
             elif entry and mark != CANONICAL_MARK:
                 replace[entry] = re.sub(r"\b%s\(" % CANONICAL_MARK, mark + "(", src[entry - 1], count=1)
-    for func, pid in keep.items():
+    for func, pids in keep.items():
         doc = func.body[0] if func.body and isinstance(func.body[0], ast.Expr) else None
         quotes = ('"""', "'''")
         if not (doc and isinstance(doc.value, ast.Constant) and isinstance(doc.value.value, str)
@@ -2688,7 +2701,7 @@ def build_module(text, tree, keep, strip, carrier, mark, suffix, jira_suffix="",
         lines = [replace.get(n, src[n - 1]) for n in inner if n not in drop]
         drop |= set(inner)
         before.setdefault(doc.end_lineno, []).extend(
-            stub_docstring(lines, pid, id_line if carrier == "line" else None, fields, jira_suffix))
+            stub_docstring(lines, pids, id_line if carrier == "line" else None, fields, jira_suffix))
     # `__test__ = False` on each stub, not its class or module, so each one can be implemented alone.
     named = {assigns_test_false(s) for s in ast.walk(tree)} - {None, ""}
     for scope in [tree] + [n for n in tree.body if isinstance(n, ast.ClassDef)]:
@@ -2749,10 +2762,15 @@ def doc_field(lines, name):
     return field, rest
 
 
-def stub_docstring(lines, pid, id_line=None, fields=(), jira_suffix=""):
+def stub_docstring(lines, pids, id_line=None, fields=(), jira_suffix=""):
     """A stub docstring's inside lines in the team's form (see build_module)."""
+    pids = [pids] if isinstance(pids, str) else list(pids)
     for name in fields:
         lines = doc_field(lines, name)[1]
+    # A section whose entries all went (every Markers: entry moved into the id lines) goes too.
+    lines = [x for i, x in enumerate(lines)
+             if not (re.match(r"\s*Markers:\s*$", x)
+                     and not next((y for y in lines[i + 1:] if y.strip()), "").lstrip().startswith("-"))]
     out = [TEST_ID_TAG.sub("", x) for x in lines]
     out = [x.rstrip() + "  " + jira_suffix if jira_suffix and JIRA_LINE.match(x) else x for x in out]
     if id_line:
@@ -2760,7 +2778,8 @@ def stub_docstring(lines, pid, id_line=None, fields=(), jira_suffix=""):
         indent = re.match(r"\s*", (jira or [x for x in out if x.strip()] or [""])[0]).group(0)
         while rest and not rest[0].strip():
             rest.pop(0)
-        out = [x for x in jira if x.strip()] + [indent + id_line.replace("{id}", pid)] + ([""] + rest if rest else [])
+        out = ([x for x in jira if x.strip()] + [indent + id_line.replace("{id}", p) for p in pids]
+               + ([""] + rest if rest else []))
     out = [x for i, x in enumerate(out) if x.strip() or (i and out[i - 1].strip())]  # one blank between fields
     while out and not out[-1].strip():
         out.pop()
@@ -2806,32 +2825,39 @@ def check_module(text, expected, rows, registered, strict, ids, stubs=None, sour
         if lacking:
             errs.append("%s: lacks %s (stubs.marks)" % (where, ", ".join("@pytest.mark." + m for m in lacking)))
         pids = stub_ids(func, carrier, mark, ids.get("line"))
-        if len(pids) != 1:
-            errs.append("%s: needs exactly one Polarion id (%s), found %d" % (
+        if not pids:
+            errs.append("%s: carries no Polarion id (%s)" % (
                 where, "@pytest.mark.%s" % mark if carrier == "decorator" else "a `%s` line" % ids["line"]
-                if carrier == "line" else '`- %s("ID")` under Markers:' % mark, len(pids)))
+                if carrier == "line" else '`- %s("ID")` under Markers:' % mark))
             continue
-        pid = pids[0]
-        found.append(pid)
-        if pid not in expected:
-            errs.append("%s: %s is not an approved case placed in this folder" % (where, pid))
+        found += pids
+        stray = [p for p in pids if p not in expected]
+        if stray:
+            errs.append("%s: %s is not an approved case placed in this folder" % (where, ", ".join(stray)))
             continue
-        url = rows[pid]["decision"].get("chosen_jira") or rows[pid]["jira_url"]
-        if not validate.links_jira(doc, url):
-            errs.append("%s: no `Jira: %s` line for its own requirement" % (where, url))
+        if len(pids) != len(set(pids)):
+            errs.append("%s: lists a Polarion id twice" % where)
+        # A test carries one traceability link: the cases it checks together share their requirement.
+        urls = sorted({case_jira(rows[p]) for p in pids})
+        if len(urls) > 1:
+            errs.append("%s: checks cases with different Jira requirements (%s): split the test" % (
+                where, "; ".join("%s: %s" % (p, case_jira(rows[p])) for p in pids)))
+        elif not validate.links_jira(doc, urls[0]):
+            errs.append("%s: no `Jira: %s` line for its own requirement" % (where, urls[0]))
         if len(validate.REFERENCE_LINE.findall(doc)) != 1:
             errs.append("%s: needs exactly one STP:/Jira: line" % where)
         kept = [f for f in stubs.get("drop", ()) if doc_field(doc.splitlines(), f)[0]]
         if kept:
             errs.append("%s: keeps %s (stubs.drop)" % (where, ", ".join(f + ":" for f in kept)))
         moved = "Source" in stubs.get("drop", ())
-        problem = validate.source_problem((sources or {}).get(pid, "") if moved else doc, {"source_pse": rows[pid]["pse"]["source"],
-                                                "source_missing": rows[pid]["pse"]["missing"],
-                                                "review_note": rows[pid]["decision"].get("pse_note")})
-        if problem:
-            errs.append("%s: %s" % (where, problem))
+        for pid in pids:
+            problem = validate.source_problem((sources or {}).get(pid, "") if moved else doc,
+                                              {"source_pse": rows[pid]["pse"]["source"],
+                                               "source_missing": rows[pid]["pse"]["missing"],
+                                               "review_note": rows[pid]["decision"].get("pse_note")})
+            if problem:
+                errs.append("%s: %s (%s)" % (where, problem, pid))
     errs += ["%s: defined %d times" % (n, k) for n, k in names.items() if k > 1]
-    errs += ["%s: listed by %d tests" % (p, k) for p, k in collections.Counter(found).items() if k > 1]
     errs += ["%s: no stub" % p for p in sorted(set(expected) - set(found))]
     m = ids["sync"] and re.search(ids["sync"], text)
     if m and carrier != "decorator":
@@ -2887,7 +2913,9 @@ def cmd_package(a):
     out_dir = run_file(run, "package", team)
     if os.path.isdir(out_dir):
         shutil.rmtree(out_dir)
-    errors, files, seen, removed = [], [], {}, set()
+    errors, files, seen, removed, notes = [], [], set(), set(), {}
+    for r in rows.values():  # this run's package records replace the last one's
+        r.pop("package", None)
     existing = scan_repo(repo, mark, line=ids["line"])
     canonical = mark_patterns(CANONICAL_MARK)[1]
     for stub in sorted(glob_py(stub_dir)):
@@ -2896,31 +2924,38 @@ def cmd_package(a):
         tree = ast.parse(text)
         groups = collections.OrderedDict()
         for func, _ in test_functions(tree):
+            # A test may check one case's check, or a check several cases share: all their ids.
             tid = next(iter(re.findall(r"\[(TS-[A-Za-z0-9-]+)\]", ast.get_docstring(func) or "")), None)
-            pid = (by_test_id.get(tid) or {}).get("polarion_id")
-            if not pid:
-                pids = canonical.findall(std_validator().markers_block(ast.get_docstring(func) or ""))
-                pid = pids[0] if len(pids) == 1 else None
+            pids = case_ids((by_test_id.get(tid) or {}).get("polarion_id"))
+            pids += [p for p in canonical.findall(std_validator().markers_block(ast.get_docstring(func) or ""))
+                     if p not in pids]  # its STD scenario's ids, and any its Markers: lists besides
             where = "%s::%s" % (os.path.basename(stub), func.name)
-            if pid not in rows:
-                errors.append("%s: %s is not an approved migrate case of %s" % (where, pid, team))
+            wrong = [p for p in pids if p not in rows] or ([] if pids else ["no Polarion id"])
+            if wrong:
+                errors.append("%s: %s is not an approved migrate case of %s" % (where, ", ".join(wrong), team))
                 continue
-            if pid in seen:
-                errors.append("%s: %s is already stubbed by %s" % (where, pid, seen[pid]))
+            folders = sorted({rows[p]["placement"]["folder"] for p in pids})
+            if len(folders) > 1:
+                errors.append("%s: covers cases placed in different folders (%s): place them together or "
+                              "split the test" % (where, "; ".join("%s in %s" % (p, rows[p]["placement"]["folder"])
+                                                                for p in pids)))
                 continue
-            seen[pid] = where
-            groups.setdefault(rows[pid]["placement"]["folder"], []).append((func, pid))
+            seen |= set(pids)
+            groups.setdefault(folders[0], []).append((func, pids))
         name = a.module or re.sub(r"_stubs(?=\.py$)", "", os.path.basename(stub))
         for folder, members in groups.items():
             target = "%s/%s" % (folder, name)
             module = build_module(text, tree, dict(members), strip, carrier, mark, suffix,
                                   prof["stubs"]["jira_suffix"], prof["stubs"]["marks"], ids["line"],
                                   prof["stubs"]["drop"])
-            sources = {p: "\n".join(doc_field((ast.get_docstring(f) or "").splitlines(), "Source")[0])
-                       for f, p in members}
+            sources = {}
+            for f, pids in members:  # a case's Source: note, from the first of its tests that has one
+                note = "\n".join(doc_field((ast.get_docstring(f) or "").splitlines(), "Source")[0])
+                for p in pids:
+                    sources[p] = sources.get(p) or note
             # Only an older stub still carries one: stub-generator no longer emits it.
             removed |= strip & {deco_name(d).split(".")[-1] for f, _ in members for d in f.decorator_list}
-            expected = {p for _, p in members}
+            expected = {p for _, pids in members for p in pids}
             errs = check_module(module, expected, rows, registered, strict, ids, prof["stubs"], sources)
             if target in [f["path"] for f in files]:
                 errs.append("two stub modules would both become %s: pass a different --module" % target)
@@ -2943,21 +2978,23 @@ def cmd_package(a):
             mod_tree = ast.parse(module) if not errs else None
             tests = []
             for func, cls in (test_functions(mod_tree) if mod_tree else []):
-                pid = stub_ids(func, carrier, mark, ids["line"])[0]
+                pids = stub_ids(func, carrier, mark, ids["line"])
                 node = "%s::%s%s" % (target, cls.name + "::" if cls else "", func.name)
-                tests.append({"node": node, "polarion_id": pid,
-                              "jira_url": rows[pid]["decision"].get("chosen_jira") or rows[pid]["jira_url"],
-                              "decided": stub_inputs(rows[pid])})
-                if "Source" in prof["stubs"]["drop"] and sources.get(pid):  # the PR body carries it
-                    tests[-1]["source_note"] = " ".join(sources[pid].split()).split("Source:", 1)[1].strip()
-                rows[pid]["package"] = {"path": target, "node": node, "carrier": carrier}
+                tests.append({"node": node, "polarion_ids": pids, "jira_url": case_jira(rows[pids[0]]),
+                              "decided": {p: stub_inputs(rows[p]) for p in pids}})
+                for p in pids:
+                    if "Source" in prof["stubs"]["drop"] and sources.get(p):  # the PR body carries it
+                        notes[p] = " ".join(sources[p].split()).split("Source:", 1)[1].strip()
+                    pkg = rows[p].setdefault("package", {"paths": [], "nodes": [], "carrier": carrier})
+                    pkg["paths"] += [target] if target not in pkg["paths"] else []
+                    pkg["nodes"].append(node)
             files.append({"path": target, "source": stub, "tests": tests})
-    for pid in sorted(set(rows) - set(seen)):
+    for pid in sorted(set(rows) - seen):
         errors.append("%s: approved for migration but no stub in %s" % (pid, stub_dir))
     manifest = {"team": team, "tracking_jira": url, "created": now(), "std": std_file,
                 "profile": profile_stamp(run), "repo": {"path": repo, "commit": git(repo, "rev-parse", "HEAD")},
                 "stripped_markers": sorted(removed), "carrier": carrier, "mark": mark,
-                "valid": not errors, "errors": errors,
+                "valid": not errors, "errors": errors, "source_notes": notes,
                 "files": files}
     save_json(os.path.join(out_dir, "manifest.json"), manifest)
     save_ledger(run, ledger)
@@ -2994,8 +3031,8 @@ def cmd_stage(a):
     # The package must still match the team's decisions and placements.
     want = {r["polarion_id"]: ((r.get("placement") or {}).get("folder"), stub_inputs(r))
             for r in team_rows(ledger, team)}
-    got = {t["polarion_id"]: (os.path.dirname(f["path"]), t.get("decided"))
-           for f in manifest["files"] for t in f["tests"]}
+    got = {p: (os.path.dirname(f["path"]), (t.get("decided") or {}).get(p))
+           for f in manifest["files"] for t in f["tests"] for p in t["polarion_ids"]}
     if want != got:
         changed = sorted(p for p in set(want) | set(got) if want.get(p) != got.get(p))
         raise Problem("the %s package no longer matches the ledger (%s): re-run `place` and `package`"
@@ -3024,13 +3061,13 @@ def cmd_stage(a):
     for f in manifest["files"]:
         if os.path.exists(os.path.join(co, f["path"])):
             errors.append("%s already exists on the new base" % f["path"])
-        owned = all(by_id[t["polarion_id"]]["placement"]["layer"] == "owner" for t in f["tests"])
+        owned = all(by_id[p]["placement"]["layer"] == "owner" for t in f["tests"] for p in t["polarion_ids"])
         if not owned and not os.path.isdir(os.path.join(co, os.path.dirname(f["path"]))):
             errors.append("%s: folder %s is missing on the new base" % (f["path"], os.path.dirname(f["path"])))
-        for t in f["tests"]:
-            if inventory.get(t["polarion_id"]):
+        for p in sorted({p for t in f["tests"] for p in t["polarion_ids"]}):
+            if inventory.get(p):
                 errors.append("%s now appears on the new base: %s" % (
-                    t["polarion_id"], "; ".join(fmt_occ(o) for o in inventory[t["polarion_id"]])))
+                    p, "; ".join(fmt_occ(o) for o in inventory[p])))
     if errors:
         raise Failed(errors)
     if git(co, "switch", "-c", branch) is None:
@@ -3061,10 +3098,9 @@ def cmd_stage(a):
     os.makedirs(run_file(run, "pr", team), exist_ok=True)
     with open(run_file(run, "pr", team, "PR_BODY.md"), "w", encoding="utf-8") as f:
         f.write(body)
-    for f in manifest["files"]:
-        for t in f["tests"]:
-            row = next(r for r in ledger["rows"]
-                       if r["polarion_id"] == t["polarion_id"] and r["state"] in ("resolved", "held"))
+    staged = {p for f in manifest["files"] for t in f["tests"] for p in t["polarion_ids"]}
+    for row in ledger["rows"]:
+        if row["polarion_id"] in staged and row["state"] in ("resolved", "held"):
             row["stage"] = {"branch": branch, "base": base, "checkout": os.path.abspath(co), "staged": now()}
     save_ledger(run, ledger)
     print("staged %d file(s) on branch %s in %s (base %s)" % (len(paths), branch, co, base[:12]))
@@ -3081,19 +3117,23 @@ def cmd_stage(a):
 def pr_body(ledger, team, manifest, base, results, prof):
     by_id = {r["polarion_id"]: r for r in ledger["rows"] if r["state"] in ("resolved", "held")}
     tests = [t for f in manifest["files"] for t in f["tests"]]
-    out = ["## Polarion migration: %s design stubs (%d cases)" % (team, len(tests)), "",
+    cases = sorted({p for t in tests for p in t["polarion_ids"]})
+    out = ["## Polarion migration: %s design stubs (%d cases, %d tests)" % (team, len(cases), len(tests)), "",
            "Tracking: %s" % manifest["tracking_jira"], "",
            "These are **design stubs** (Phase 1, `__test__ = False`), not tests that run. Each one "
            "carries a Polarion test case that was not automated, its own Jira requirement, and its "
            "steps from Polarion; %s marks any section that Polarion lacked and QualityFlow proposed."
            % ("a note under *Where the stubs differ from Polarion*" if "Source" in prof["stubs"]["drop"]
               else "a `Source:` line"), "",
-           "| Polarion | Jira requirement | Stub | Decision |", "|---|---|---|---|"]
-    for t in tests:
-        d = by_id[t["polarion_id"]]["decision"]
-        jira_key = JIRA_URL.fullmatch(t["jira_url"]).group(1)
-        out.append("| %s | [%s](%s) | `%s` | %s (%s, %s) |" % (
-            t["polarion_id"], jira_key, t["jira_url"], t["node"], d["decision"], d["reviewer"], d["date"]))
+           "A case with several checks has a test per check, and a check several cases share is one "
+           "test that carries each of their IDs.", "",
+           "| Polarion | Jira requirement | Tests | Decision |", "|---|---|---|---|"]
+    for p in cases:
+        d, url = by_id[p]["decision"], case_jira(by_id[p])
+        nodes = [t["node"] for t in tests if p in t["polarion_ids"]]
+        out.append("| %s | [%s](%s) | %s | %s (%s, %s) |" % (
+            p, JIRA_URL.fullmatch(url).group(1), url, "<br>".join("`%s`" % n for n in nodes),
+            d["decision"], d["reviewer"], d["date"]))
     out += ["", "### Polarion IDs and state", ""]
     mark, suffix = manifest["mark"], prof["stubs"]["def_suffix"]
     if manifest["carrier"] == "decorator":
@@ -3110,14 +3150,14 @@ def pr_body(ledger, team, manifest, base, results, prof):
     if manifest["stripped_markers"]:
         out.append("- Removed `@pytest.mark.%s`: this repository runs pytest with `--strict-markers` "
                    "and does not register it." % ", ".join(manifest["stripped_markers"]))
-    notes = [t for t in tests if t.get("source_note")]
+    notes = manifest.get("source_notes") or {}
     if notes:
         out += ["", "### Where the stubs differ from Polarion", ""]
-        out += ["- **%s** (`%s`): %s" % (t["polarion_id"], t["node"].split("::")[-1], t["source_note"])
-                for t in notes]
+        out += ["- **%s**: %s" % (p, notes[p]) for p in cases if notes.get(p)]
     out += ["", "### Validation", "",
             "- QualityFlow package checks passed: syntax, every stub excluded from collection, docstring "
-            "only, one Polarion ID and its own `Jira:` line per stub, no duplicate IDs against base "
+            "only, at least one Polarion ID and one `Jira:` line, its cases' own, per stub, every case on a stub, "
+            "no case already in the repo at base "
             "`%s`, no raw export markup." % base[:12]]
     for cmd, code, tail in results:
         out.append("- `%s`: %s" % (cmd, "not run (%s)" % tail if code is None else "passed" if code == 0
@@ -3157,8 +3197,11 @@ def cmd_record_pr(a):
             r["stub_location"] = ["%s:%s" % (o["path"], o["line"]) for o in where]
             if not where:
                 problems.append("%s: no stub carrying it in %s" % (r["polarion_id"], a.checkout))
-            elif r.get("package") and where[0]["path"] != r["package"]["path"]:
-                r["pr"]["moved_from"] = r["package"]["path"]
+            elif r.get("package"):  # every stub of the case where `package` put it, or moved in review
+                packaged = r["package"].get("paths") or [r["package"].get("path")]
+                moved = sorted({o["path"] for o in where} - set(packaged))
+                if moved:
+                    r["pr"]["moved_from"] = packaged
             if ids["sync"] and (r.get("package") or {}).get("carrier") != "decorator" and any(
                     o["kind"] in LIVE_KINDS and not o.get("implemented") for o in occ):
                 problems.append("%s: its stub got a live @pytest.mark.%s in review, which the repo's sync turns "
@@ -3818,9 +3861,27 @@ def self_test(tmp):
     # taken off for a decorator; a suffix that is no noqa is added once too.
     src = 'class T:\n    __test__ = False\n\n    def test_x(self):  # noqa: E501\n        """Doc."""\n'
     t = ast.parse(src)
-    assert "# noqa: E501, X100" in build_module(src, t, {t.body[0].body[1]: "PROJ-1"}, set(), "markers",
+    assert "# noqa: E501, X100" in build_module(src, t, {t.body[0].body[1]: ["PROJ-1"]}, set(), "markers",
                                                 "polarion", "# noqa: X100")
     assert with_suffix("    def test_x(self):  # noqa: X100", "# noqa: X100").count("X100") == 1
+    # One test on several cases: an id line each, and a Markers: section left empty goes.
+    src = ('class T:\n    def test_x(self):\n        """\n        Test that it works.\n\n'
+           '        Jira: https://j.example.com/browse/PROJ-100\n\n        Markers:\n'
+           '            - polarion("PROJ-1")\n            - polarion("PROJ-2")\n\n        Steps:\n'
+           '            1. Act\n        """\n')
+    t = ast.parse(src)
+    two = build_module(src, t, {t.body[0].body[0]: ["PROJ-1", "PROJ-2"]}, set(), "line", "polarion", "",
+                       id_line="Polarion: {id}")
+    assert "        Polarion: PROJ-1\n        Polarion: PROJ-2\n" in two and "Markers:" not in two, two
+    case = {"decision": {}, "jira_url": "https://j.example.com/browse/PROJ-100",
+            "pse": {"source": "complete", "missing": []}}
+    rows = {"PROJ-1": case, "PROJ-2": case, "PROJ-3": dict(case, jira_url="https://j.example.com/browse/PROJ-200")}
+    line_ids = {"stub_carrier": "line", "line": "Polarion: {id}", "mark": "polarion", "sync": None}
+    assert check_module(two, {"PROJ-1", "PROJ-2"}, rows, set(), False, line_ids) == []
+    assert check_module(two, {"PROJ-1", "PROJ-2", "PROJ-4"}, rows, set(), False, line_ids) == ["PROJ-4: no stub"]
+    apart = two.replace("Polarion: PROJ-2", "Polarion: PROJ-3")  # cases with their own requirements
+    assert any("different Jira requirements" in e
+               for e in check_module(apart, {"PROJ-1", "PROJ-3"}, rows, set(), False, line_ids))
     assert without_suffix("    def test_x(self):  # noqa: E501, X100", "# noqa: X100") \
         == "    def test_x(self):  # noqa: E501"
     assert with_suffix(with_suffix("    def test_x(self):", "# see the plan"), "# see the plan") \
@@ -4290,11 +4351,25 @@ def self_test(tmp):
         # The line carrier, with Priority and Source left out: the Source note goes to the PR body.
         refreeze(run, {"ids.stub_carrier": "line", "ids.line": "Polarion: {id}", "stubs.drop": ["Priority", "Source"]})
         lpm, _ = package("line")
-        note = {t["polarion_id"]: t.get("source_note") for f in lpm["files"] for t in f["tests"]}
-        assert note[pid(6)].startswith("Polarion %s lists no preconditions" % pid(6)) and not note[pid(1)], note
+        note = lpm["source_notes"]
+        assert note[pid(6)].startswith("Polarion %s lists no preconditions" % pid(6)) and pid(1) not in note, note
         body = pr_body(load_ledger(run), "web", lpm, "0" * 40, [], load_profile(run))
         assert "### Where the stubs differ from Polarion" in body and "`Polarion: ID`" in body, body
-        assert "**%s** (`test_feature_a`): Polarion %s lists no" % (pid(6), pid(6)) in body, body
+        assert "**%s**: Polarion %s lists no" % (pid(6), pid(6)) in body, body
+        # A case with two checks on two tests packages; a test on two cases placed apart does not.
+        with open(stub_file) as f:
+            base_stubs = f.read()
+        write(stub_file, base_stubs + "\n" + stub(9, pid(6), jurl(50001), "test_feature_a_second"))
+        spm, _ = package("line")
+        nodes = [t["node"] for f in spm["files"] for t in f["tests"] if pid(6) in t["polarion_ids"]]
+        row6 = next(r for r in load_ledger(run)["rows"] if r["polarion_id"] == pid(6) and r.get("package"))
+        assert len(nodes) == 2 and row6["package"]["nodes"] == nodes and row6["package"]["paths"] == [bridge], row6
+        assert "| %s |" % pid(6) in pr_body(load_ledger(run), "web", spm, "0" * 40, [], load_profile(run))
+        entry = '            - polarion("%s")\n' % pid(1)
+        write(stub_file, base_stubs.replace(entry, entry + '            - polarion("%s")\n' % pid(6), 1))
+        fails(1, "package", run, "--team", "web", "--outputs", outputs)
+        assert "different folders" in " ".join(load_json(run_file(run, "package", "web", "manifest.json"))["errors"])
+        write(stub_file, base_stubs)
         ok("profile", run, prof_file)
         # A live marker on a stub that keeps its ID in the docstring is refused where the repo syncs it.
         rows_by = {pid(6): next(r for r in load_ledger(run)["rows"]
