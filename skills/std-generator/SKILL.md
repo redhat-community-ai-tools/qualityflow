@@ -576,7 +576,10 @@ scenarios:
 
 **Derivation:**
 
-- `test_objective.title`: Use scenario.description verbatim
+- `test_objective.title`: Use scenario.description verbatim. From a scenario list the
+  description is the source's test-case title: write it as "Test that <the behaviour it
+  checks>", without the source's bracketed tags ("[Storage]", "[Feature X]"); the stub's
+  `[NEGATIVE]` prefix only for a case whose expected result is a failure or a refusal
 - `test_objective.what`: Expand description with specifics
 - `test_objective.why`: Infer from STP Section I.1 (Requirement Review)
 - `acceptance_criteria`: Extract from scenario description and STP acceptance criteria

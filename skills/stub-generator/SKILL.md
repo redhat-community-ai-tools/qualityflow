@@ -693,6 +693,13 @@ Name every section the scenario's `source_missing` lists (`preconditions`,
 same line, e.g. "Steps corrected in team review". validate_std.py fails a stub
 whose `Source:` line misses one of these.
 
+**A migrated case is written in the repo's STD form** (std-orchestrator's
+scenario-list rules): its setup under Preconditions, its tested actions as
+Steps, and each Expected an outcome someone can check. validate_std.py fails a
+stub whose Expected is a bare "Done"/"Passed" or a link, whose step is a
+flattened manifest or transcript, or whose description keeps the source's
+bracketed tags ("Test that [Storage] ...").
+
 **A migrated case is always one stub,** even when its source lists several
 expected results: list them all under `Expected:` (the repo's STD guide allows
 several assertions that verify one behaviour). This is the one exception to the
