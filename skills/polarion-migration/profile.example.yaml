@@ -68,13 +68,16 @@ repo:                             # the team's tests repo
 
 ids:                              # how the repo carries a Polarion ID
   mark: polarion                  # the pytest mark: @pytest.mark.polarion("PROJ-123")
-  stub_carrier: markers           # markers: a stub lists the ID under its docstring Markers:; decorator: a live mark
+  stub_carrier: markers           # markers: a stub lists the ID under its docstring Markers:; decorator: a live mark;
+                                  # line: its docstring opens with its Jira line, then ids.line
+  line: null                      # the docstring line naming a test's ID, e.g. "Polarion: {id}"; read in the repo too
   sync: null                      # a regex: a merged line matching it makes a job mark the case automated
 
 stubs:
-  def_suffix: ""                  # a comment each markers-carrier stub's def line ends with, e.g. a lint noqa
+  def_suffix: ""                  # a comment each non-decorator stub's def line ends with, e.g. a lint noqa
   jira_suffix: ""                 # a comment every `Jira: <url>` line ends with, e.g. one a link checker skips
   marks: []                       # pytest marks every stub carries as a decorator, e.g. [manual]; each registered
+  drop: []                        # docstring fields left out, e.g. [Priority, Source]; a Source note goes to the PR
 
 scenarios:
   label: {test_type: functional}  # or {tier: "Tier 2"}

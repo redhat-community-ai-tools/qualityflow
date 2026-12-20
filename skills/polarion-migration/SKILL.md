@@ -62,7 +62,9 @@ W0–W3.
 
 | Decision | Profile value | Safe choice |
 |---|---|---|
-| Does a design stub count as automated? | `ids.stub_carrier`, with `ids.sync` | `markers`: the stub lists its ID under its docstring `Markers:`, never as a live marker, so a sync cannot mark the case automated; it stays active until a Phase 2 test with the real ID merges. Choose `decorator` only when the repo's own rules require a live marker on stubs and the Polarion owner accepts what its sync then does |
+| Does a design stub count as automated? | `ids.stub_carrier`, with `ids.sync` | `markers`: the stub lists its ID under its docstring `Markers:`, never as a live marker, so a sync cannot mark the case automated; it stays active until a Phase 2 test with the real ID merges. Choose `line` when the repo names a test's ID in its docstring (`ids.line`, e.g. `Polarion: {id}`): the docstring then opens with the Jira line and that line, and a sync that reads only live markers cannot see it either. Choose `decorator` only when the repo's own rules require a live marker on stubs and the Polarion owner accepts what its sync then does |
+| Does the repo name IDs in docstrings? | `ids.line` | the line it uses, e.g. `Polarion: {id}`, or null. Set it whenever the repo has such lines: the inventory reads them too, so a test that carries its ID only there still counts |
+| Which stub-generator fields does the repo not want? | `stubs.drop` | the docstring fields its reviewers call redundant, e.g. `[Priority, Source]`. A dropped `Source:` note moves to the PR body, under *Where the stubs differ from Polarion*; `Jira`, `STP`, `Markers`, `Parametrize` and the PSE fields cannot be dropped |
 | What does the repo's lint want on a stub? | `stubs.def_suffix` | the comment that keeps a lint quiet while the ID stays in the docstring (stub-generator may write it too; `package` never doubles it) |
 | Which cases are review-only? | `selection.review_only` | the export's manual-only value: triage always says `manual-only-review`, the team decides |
 | The two end states | `end_state` | W6 proposes automated only for an implemented test with the real ID (ready once the owner verifies the sync), retired only for a team-approved retirement. A stub-only case stays pending, listed as an end-state gap |
@@ -161,7 +163,9 @@ missing from the requirements export.
 The tests repo is scanned too. Every `mark("ID")` (the profile's `ids.mark`)
 is recorded with `file:line` and its kind: `decorator`, `param` (a
 `pytest.param` mark), `pytestmark`, `markers-entry` (a stub's docstring),
-`comment` or `text`. Each live marker also records whether its test is
+`comment` or `text`; with `ids.line`, a docstring line naming the ID is
+`docstring-line`, and on an implemented test that runs it counts as the
+test's ID (`implemented-in-code`) like a live marker. Each live marker also records whether its test is
 implemented (code, or fixtures doing the work) and whether it is switched off
 (`__test__ = False` in the module, the class or after it as
 `Cls.__test__ = False`, `skip`, `xfail(run=False)`, or either as a module or
@@ -283,7 +287,12 @@ export.
    `stubs.def_suffix` once (stub-generator may have written it; a noqa suffix
    joins a noqa the line has, since flake8 reads one per line). With
    `decorator` the stub gets `@pytest.mark.<mark>("ID")` and loses the
-   `Markers:` entry and the suffix. Either way each stub gets the
+   `Markers:` entry and the suffix. With `line` the docstring opens with its
+   `Jira:` line and `ids.line` (`Polarion: PROJ-1`), then the description, and
+   loses the `Markers:` entry. Every stub loses stub-generator's `[TS-...]`
+   tag (it points at QualityFlow's STD, not at anything in the repo) and the
+   fields in `stubs.drop`, and gets its own `name.__test__ = False` instead of
+   one on its class or module, so each can be implemented alone. Each stub gets the
    `stubs.marks` it lacks right above its `def`, and every `Jira: <url>` line
    ends with `stubs.jira_suffix` once (a tests repo's link checker may require
    a skip comment there: the linked Jira is often closed). It drops `@pytest.mark.qf_test_id` when the
