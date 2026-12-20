@@ -10,6 +10,7 @@ import hashlib
 import http.client
 import json
 import os
+import shutil
 import signal
 import socket
 import sys
@@ -370,6 +371,111 @@ def test_the_agent_uses_a_lent_identity_and_the_checkout_paths_for_that_run_only
     assert "JIRA_API_TOKEN" not in os.environ and "TESTS_REPO_PATH" not in os.environ
 
 
+@pytest.fixture
+def own_outputs(agent, monkeypatch, tmp_path):
+    """The shared outputs volume, and the run container's own outputs as the dashboard mounts them."""
+    shared, runs = tmp_path / "outputs", tmp_path / "runs"
+    monkeypatch.setenv("QF_OUTPUTS_DIR", str(shared))
+    monkeypatch.setenv("QF_RUN_OUTPUTS_DIR", str(runs))
+    (runs / str(agent)).mkdir(parents=True)
+    return shared, runs / str(agent)
+
+
+def _write(top, files):
+    for rel, text in files.items():
+        (top / rel).parent.mkdir(parents=True, exist_ok=True)
+        (top / rel).write_text(text)
+
+
+def test_a_run_sees_its_own_ticket_and_changes_nothing_else(own_outputs, monkeypatch, tmp_path):
+    """Issue 213: a run could change any ticket's files, approvals included. Now
+    the dashboard copies the run's ticket in and brings back what it changed:
+    never another ticket, never the ticket's approvals or repository overlay,
+    never a symlink, and never a file someone changed while it ran."""
+    shared, box = own_outputs
+    ticket = shared / "PROJ-1"
+    _write(ticket, {"stp/PROJ-1_test_plan.md": "plan v1\n", "stp/old.md": "old\n", "std/a.yaml": "std\n",
+                    "reviews/notes.md": "note 1\n", "reviews/feedback.md": "fb\n",
+                    "state/approvals.yaml": "stp_review: {status: rejected}\n",
+                    "repositories.overlay.yaml": "paths: {}\n"})
+    _write(shared / "PROJ-2", {"state/approvals.yaml": "std_review: {status: rejected}\n"})
+    secret = tmp_path / "sa-token"
+    secret.write_text("the-pods-token\n")
+    (box / "PROJ-9").mkdir()  # what an earlier run here, maybe someone else's, left
+    seen = {}
+
+    def run_phase(model, jira_id, phase, **_):
+        seen["box"] = sorted(p.name for p in box.iterdir())
+        own = box / jira_id
+        seen["approvals"] = (own / "state/approvals.yaml").read_text()
+        _write(own, {"stp/PROJ-1_test_plan.md": "plan v2\n", "stp/new.md": "new\n", ".runs/stp.jsonl": "{}\n",
+                     "state/approvals.yaml": "stp_review: {status: approved}\n",
+                     "repositories.overlay.yaml": "paths: {tests: /app/outputs/PROJ-1/planted}\n"})
+        (own / "stp/old.md").unlink()
+        _write(own, {"stp/old.md/v2.md": "a file became a folder\n"})
+        (own / "reviews/feedback.md").unlink()
+        shutil.rmtree(own / "std")
+        (own / "stp/leak.md").symlink_to(secret)
+        (own / "other").symlink_to(shared / "PROJ-2")
+        os.mkfifo(own / "stp/pipe")
+        # Meanwhile people use the dashboard.
+        (ticket / "reviews/notes.md").write_text("note 1\nnote 2\n")
+        (ticket / "reviews/feedback.md").write_text("fb, edited\n")
+        return {"output": "ok"}
+
+    monkeypatch.setattr(pipeline_runner, "run_phase", run_phase)
+    assert run_agent.dispatch_phase("m", "PROJ-1", "stp", isolate=True) == {"output": "ok"}
+    assert seen == {"box": ["PROJ-1"], "approvals": "stp_review: {status: rejected}\n"}
+    got = {str(p.relative_to(ticket)): p.read_text() for p in ticket.rglob("*") if p.is_file()}
+    assert got == {"stp/PROJ-1_test_plan.md": "plan v2\n", "stp/new.md": "new\n", ".runs/stp.jsonl": "{}\n",
+                   "stp/old.md/v2.md": "a file became a folder\n",
+                   "reviews/notes.md": "note 1\nnote 2\n",       # the run left it alone: a note added meanwhile stays
+                   "reviews/feedback.md": "fb, edited\n",        # removed by the run, but changed since: kept
+                   "state/approvals.yaml": "stp_review: {status: rejected}\n",  # never the run's
+                   "repositories.overlay.yaml": "paths: {}\n"}
+    assert not (ticket / "std").exists()  # the run removed the folder
+    assert not [p for p in ticket.rglob("*") if p.is_symlink()]
+    assert (shared / "PROJ-2/state/approvals.yaml").read_text() == "std_review: {status: rejected}\n"
+    assert list(box.iterdir()) == []  # the next run here sees none of it
+
+
+def test_a_running_steps_progress_is_read_from_its_container_never_through_a_symlink(own_outputs, monkeypatch, tmp_path):
+    shared, box = own_outputs
+    secret = tmp_path / "sa-token"
+    secret.write_text("the-pods-token\n")
+    started, release = threading.Event(), threading.Event()
+
+    def run_phase(model, jira_id, phase, **_):
+        _write(box / jira_id, {".runs/stp.jsonl": '{"step": 1}\n'})
+        started.set()
+        assert release.wait(10)
+        return {"output": "ok"}
+
+    monkeypatch.setattr(pipeline_runner, "run_phase", run_phase)
+    _write(shared / "PROJ-1", {".runs/stp.jsonl": '{"the": "last run"}\n'})
+    assert run_agent.progress_text("PROJ-1", "stp") == '{"the": "last run"}\n'
+    run = threading.Thread(target=run_agent.dispatch_phase, args=("m", "PROJ-1", "stp"), kwargs={"isolate": True})
+    run.start()
+    try:
+        assert started.wait(10)
+        assert run_agent.progress_text("PROJ-1", "stp") == '{"step": 1}\n'
+        # The run swaps its stream for a symlink to what only the dashboard can read.
+        stream = box / "PROJ-1/.runs/stp.jsonl"
+        stream.unlink()
+        stream.symlink_to(secret)
+        assert run_agent.progress_text("PROJ-1", "stp") is None
+        (box / "PROJ-1/.runs").rename(box / "PROJ-1/elsewhere")
+        (box / "PROJ-1/.runs").symlink_to(tmp_path)
+        assert run_agent.progress_text("PROJ-1", "stp") is None
+        assert run_agent.progress_text("../PROJ-1", "stp") is None
+    finally:
+        release.set()
+        run.join(10)
+    # The run moved its stream away and left only symlinks: the stream is gone, and no symlink came back.
+    assert run_agent.progress_text("PROJ-1", "stp") is None
+    assert sorted(p.name for p in (shared / "PROJ-1").iterdir()) == []
+
+
 def test_the_chart_gives_a_run_container_nothing_of_the_dashboards():
     """Rendered with helm, so it runs where helm is installed."""
     import shutil
@@ -395,6 +501,8 @@ def test_the_chart_gives_a_run_container_nothing_of_the_dashboards():
     pod, config, containers = render("--set", "runner.containers.count=2", "--set", "auth.openshiftLogin.enabled=true")
     assert pod["automountServiceAccountToken"] is False
     assert config["QF_RUN_AGENTS"] == "8441,8442" and config["QF_REPOS_DIR"] == "/repos"
+    assert config["QF_RUN_OUTPUTS_DIR"] == "/runs"
+    dashboard = {m["name"]: m for m in containers["qualityflow-dashboard"]["volumeMounts"]}
     for name, port in (("run-1", "8441"), ("run-2", "8442")):
         run = containers[name]
         assert run["command"] == ["python", "-s", "run_agent.py", "--port", port]  # -s: HOME is the run's
@@ -403,8 +511,12 @@ def test_the_chart_gives_a_run_container_nothing_of_the_dashboards():
         secrets = [e["name"] for e in run["env"] if "valueFrom" in e]
         assert secrets == ["QF_RUN_AGENT_TOKEN"]
         mounts = {m["name"]: m for m in run["volumeMounts"]}
-        assert sorted(mounts) == ["config", "go-cache", "outputs", "repos", f"{name}-shm", f"{name}-tmp"]
+        assert sorted(mounts) == ["config", "go-cache", "repos", f"{name}-outputs", f"{name}-shm", f"{name}-tmp"]
         assert mounts["config"]["readOnly"] is True and mounts[f"{name}-tmp"]["mountPath"] == "/tmp"
+        # Outputs of its own, not the shared volume (issue 213); the dashboard mounts them at /runs/<port>.
+        assert mounts[f"{name}-outputs"]["mountPath"] == "/app/outputs"
+        assert dashboard[f"{name}-outputs"]["mountPath"] == f"/runs/{port}"
+        assert {"name": f"{name}-outputs", "emptyDir": {}} in pod["volumes"]
         # Code a run left in a checkout would run in a later run, with its credentials.
         assert mounts["repos"]["readOnly"] is True and not mounts["go-cache"].get("readOnly")
         # /dev/shm is otherwise one tmpfs for the whole pod: a run's own, and emptied like /tmp.
@@ -412,7 +524,7 @@ def test_the_chart_gives_a_run_container_nothing_of_the_dashboards():
         assert {e["name"]: e.get("value") for e in run["env"]}["QF_RUN_SCRATCH_DIRS"] == "/tmp:/dev/shm"
     for name in ("qualityflow-dashboard", "oauth-proxy"):  # the two that use the token still get it
         assert "sa-token" in [m["name"] for m in containers[name]["volumeMounts"]]
-    dashboard = {m["name"]: m for m in containers["qualityflow-dashboard"]["volumeMounts"]}
+    assert dashboard["outputs"]["mountPath"] == "/app/outputs"
     assert not dashboard["repos"].get("readOnly") and "go-cache" in dashboard  # it clones and warms them
     assert {config[k] for k in ("GOCACHE", "GOMODCACHE", "GOPLSCACHE")} == {
         "/cache/go-build", "/cache/go-mod", "/cache/gopls"}  # not under the read-only checkouts

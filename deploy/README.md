@@ -223,7 +223,7 @@ container. N is how many runs can go at once.
 | The pod's service-account token | Readable | Not mounted |
 | What a run leaves behind (a process, a `gh` login, a file in `/tmp`) | Stays for the next run | Removed after every run; the container's own files are read-only |
 | The repo checkouts | Writable | Read-only; a run that writes tests gets its own copy |
-| Other tickets' outputs | Writable | Writable (unchanged) |
+| Other tickets' outputs, and its own ticket's approvals | Writable | Not reachable: a run gets a copy of its own ticket's folder |
 
 How it works: each run container starts one process, the run agent (`run_agent.py`), which
 listens on localhost. The dashboard hands it a run with the clicking member's credentials;
@@ -261,10 +261,22 @@ container writes (`/cache`). A run can change what is there; nothing QualityFlow
 executes compiled Go code (`go vet` and `go test -c` only), so a changed cache can mislead
 an answer, not run code in a later run.
 
-What it does not change: every run still writes the same outputs volume, so a run can
-alter another ticket's files, its approvals included. Closing that takes outputs a run
-cannot write outside its own ticket (the dashboard writing back what the run produced) or
-a volume per run (a Kubernetes Job per run).
+A run container does not mount the outputs volume. It has outputs of its own (an
+`emptyDir` the dashboard also mounts, at `/runs/<port>`): before a run the dashboard copies
+the run's ticket folder there and nothing else, and after it brings back what the run
+changed in that folder. So a run cannot read or change another ticket, and two of its own
+ticket's files are never taken from it:
+
+- `state/approvals.yaml`: the decisions people made. Only Approve, Un-approve and `/approve`
+  change them.
+- `repositories.overlay.yaml`: which checkouts the ticket's runs use. A path in it could
+  point a later run's test collection at code this run wrote.
+
+A file the run did not change is left as it is in the outputs volume, so a note someone
+adds during the run is kept, and one it removed goes only if nobody changed it meanwhile.
+A symlink the run made is never followed or brought back. A running step's progress and
+log are read from its run container until it ends. If the dashboard restarts during a
+run, that run's output is lost: run the step again.
 
 How much memory: give a run container what the dashboard had for runs. Measured on a
 project with large Go repos: a review peaked near 0.9 GB, and generating an STP, which

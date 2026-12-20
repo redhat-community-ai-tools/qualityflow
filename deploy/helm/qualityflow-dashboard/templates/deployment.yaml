@@ -173,6 +173,12 @@ spec:
               mountPath: /repos
             - name: go-cache
               mountPath: /cache
+            {{- range $i := until $rc }}
+            # Each run container's own outputs (QF_RUN_OUTPUTS_DIR/<port>): the
+            # dashboard puts the run's ticket there and brings back what it changed.
+            - name: run-{{ add $i 1 }}-outputs
+              mountPath: /runs/{{ add (int $.Values.runner.containers.basePort) $i }}
+            {{- end }}
             {{- end }}
             {{- if gt $rc 0 }}
             - name: sa-token
@@ -206,7 +212,9 @@ spec:
           resources:
             {{- toYaml ($.Values.runner.containers.resources | default $.Values.resources) | nindent 12 }}
           volumeMounts:
-            - name: outputs
+            # Outputs of its own, not the shared volume: it holds the run's
+            # ticket only, so a run cannot read or change another ticket.
+            - name: run-{{ add $i 1 }}-outputs
               mountPath: /app/outputs
             - name: config
               mountPath: /data/config
@@ -287,6 +295,8 @@ spec:
           emptyDir: {}
         {{- range $i := until $rc }}
         - name: run-{{ add $i 1 }}-tmp
+          emptyDir: {}
+        - name: run-{{ add $i 1 }}-outputs
           emptyDir: {}
         - name: run-{{ add $i 1 }}-shm
           emptyDir: {medium: Memory, sizeLimit: 64Mi}
