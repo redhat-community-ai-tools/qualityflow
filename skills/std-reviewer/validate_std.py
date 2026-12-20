@@ -359,6 +359,51 @@ def check_traceability(stp_text, scenarios, rep):
 
 # --------------------------------------------------------------------- stubs
 
+def section_items(doc, name):
+    """The entries under a docstring section (`Steps:`, `Expected:`), one per bullet or number."""
+    out, inside = [], False
+    for line in doc.splitlines():
+        if re.match(r"\s*%s:\s*$" % name, line):
+            inside = True
+        elif inside and re.match(r"\s*[A-Z][A-Za-z ]*:\s*$", line):
+            break
+        elif inside and re.match(r"\s*(-|\d+\.)\s+", line):
+            out.append(re.sub(r"^\s*(-|\d+\.)\s+", "", line))
+        elif inside and line.strip() and out:
+            out[-1] += " " + line.strip()
+    return out
+
+
+# A source's checkbox, not an expected result: "Done", "Passed; See: <link>".
+BARE_RESULT = re.compile(r"^(\(step \d+\)\s*)?(done|passed|pass|ok|succeeded|success|completed|works)\b[.!:;]*"
+                         r"(\s*see:?\s*\S+)?\s*$", re.I)
+
+
+def pse_form_problems(doc):
+    """Why a stub's PSE is not in a repo's STD form (a source pasted as is): [str]."""
+    out = []
+    first = next((x.strip() for x in doc.splitlines()
+                  if x.strip() and not re.match(r"\s*(STP|Jira|Polarion|Source)\b", x)), "")
+    if re.match(r"(\[NEGATIVE\]\s*)?Test that \[", first):
+        out.append("its description keeps the source's bracketed tags (%r)" % first[:60])
+    for item in section_items(doc, "Expected"):
+        if BARE_RESULT.match(item):
+            out.append("Expected %r is the source's checkbox: state the outcome the step produces" % item[:60])
+        elif re.search(r"https?://", item):
+            out.append("Expected %r is a link: state what the step must achieve" % item[:60])
+    for item in section_items(doc, "Steps"):
+        if re.search(r"\bapiVersion:|\bkind:\s*\w", item) or item.count("; ") >= 6 or len(item) > 300:
+            out.append("step %r is a flattened manifest or transcript: name the resource and the fields "
+                       "that matter, or the command and its result" % item[:60])
+        elif re.match(r"(perform|run|execute)\b.*\b[A-Z][A-Z0-9_]*-\d+", item, re.I):
+            out.append("step %r runs another case: name the state it leaves as a precondition" % item[:60])
+    # A source title read after "Test that": "Test that  Set up and validate ...", "Test that Live Migration - ...".
+    if re.match(r"Test that(\s{2,}|\s+(-|Set|Create|Validate|Verify|Run|Perform|Check|Should|Live|Install|Configure)\b)",
+                first):
+        out.append("its description %r is the source's title, not \"Test that <behaviour>\"" % first[:60])
+    return out
+
+
 def markers_block(doc):
     """The entries of a docstring's Markers: section, up to the next section."""
     out, inside = [], False
@@ -543,6 +588,8 @@ def python_stubs(path, text, rep, by_id, tier_marks=None):
                     rep.fail("stubs.tier_markers",
                              "%s: no `- %s` under its Markers: (its tier's tier*.yaml lists the marker)"
                              % (where, mark))
+        for problem in pse_form_problems(doc):
+            rep.fail("stubs.pse_form", "%s: %s" % (where, problem))
         missing = [s for s in PSE if s not in doc]
         # Every test states its own Preconditions, Steps and Expected.
         if missing:
@@ -574,7 +621,7 @@ def python_stubs(path, text, rep, by_id, tier_marks=None):
 
     for check in ("stubs.module_reference", "stubs.collection_disabled",
                   "stubs.qf_test_id_marker", "stubs.test_id_tag", "stubs.pse_sections",
-                  "stubs.per_test_reference", "stubs.no_implementation"):
+                  "stubs.pse_form", "stubs.per_test_reference", "stubs.no_implementation"):
         rep.ok(check)
     return ids
 

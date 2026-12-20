@@ -174,12 +174,30 @@ generating an STD from a malformed list.
 **Rules:**
 
 - `preconditions` / `steps` / `expected`, when present, are the source system's
-  own wording. Pass them to std-generator as the basis for the PSE content —
-  **do not invent replacements**; refine wording only, never the meaning. When
-  absent, std-generator derives PSE from `description` as it does for an STP.
-- The source's wording wins over std-generator's style rules (Q.5's verb list,
-  the Preconditions/Steps boundary): never restructure a migrated case's steps.
-  Reviewers fix structure in the PR review.
+  own content. Pass them to std-generator as the basis for the PSE —
+  **do not invent replacements**: keep every action and every check the source
+  has, and add none it does not imply. When absent, std-generator derives PSE
+  from `description` as it does for an STP.
+- **Write them in the target repo's STD form, not the source's.** A migrated
+  case is reviewed against the same standard as any stub (a team rejected one
+  that kept its source's layout):
+  - Setup the source lists as steps (enable a feature gate, create the LUNs, the
+    PV and PVC, start the VMs) goes under **Preconditions**, as the state it
+    leaves ("Running VM with the PVC attached as a SCSI LUN with reservation
+    enabled"). **Steps** keeps the actions the case tests, one action per step,
+    in plain words.
+  - A pasted manifest or command transcript becomes the resource and the fields
+    that matter ("PVC in Block mode, ReadWriteOnce, 1Gi, bound to the local PV"),
+    or the command and the result it shows. Never a manifest or a shell session
+    flattened into one line.
+  - **Expected** states what each source result means as something a person or
+    an assertion can check ("The PVC is Bound", "Every test of the cluster
+    validation report passed"). A bare "Done", "Passed" or "Succeeded" is the
+    source's checkbox, not an expected result: state the outcome the step it
+    belongs to produces. When a source result only points to a document, state
+    what the step must achieve and leave the link out of the docstring.
+  - A case that runs another case first ("Perform Test Case PROJ-1") names that
+    case's resulting state as a precondition.
 - `source_pse` / `source_missing` name the sections the source lacked
   (preconditions, steps, expected). std-generator may propose those sections,
   never as the source's: copy both fields into the STD scenario, and each stub's
