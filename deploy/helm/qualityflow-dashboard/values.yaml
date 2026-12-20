@@ -162,8 +162,9 @@ runner:
   # containers"). A run is an agent with a shell. In a container of its own it
   # cannot read another run's credentials through /proc, never sees the
   # dashboard's secrets or the pod's service-account token, and what it leaves
-  # behind is removed before the next run. Runs still share the outputs volume
-  # and the repo checkouts.
+  # behind is removed before the next run. A run sees only its own ticket's
+  # outputs and cannot change its approvals, and the repo checkouts are
+  # read-only to it.
   containers:
     # How many runs can go at once; 0 keeps runs in the dashboard's container.
     # Each run container reserves its own resources: size the node for count

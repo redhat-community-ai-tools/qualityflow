@@ -15,9 +15,12 @@ behind (a process, a file with a token in it) meets the next person's run.
                set it hands the run to a free agent; without it, it is
                pipeline_runner.run_phase in this process, as before.
 
-What this does not close: every run still writes the same outputs volume and
-the same repo checkouts, so a run can change another ticket's files. That
-takes a volume per run (a Job per run).
+  outputs      with QF_RUN_OUTPUTS_DIR set, a run container has outputs of its
+               own (an emptyDir the dashboard also mounts, at
+               QF_RUN_OUTPUTS_DIR/<port>), not the shared volume. The dashboard
+               copies the run's ticket in before the run and brings back what
+               the run changed in it after (_hand_over, _take_back), so a run
+               never sees or changes another ticket, nor its own approvals.
 
 Stdlib only. QF_RUN_AGENT_TOKEN lets the dashboard, and nothing else in the
 pod, start a run: both sides read it once at import, and it never reaches a
@@ -37,11 +40,13 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import sys
 import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pipeline_runner
 
@@ -144,6 +149,135 @@ def _claim(key: str) -> int:
         time.sleep(2)
 
 
+# What a run never changes in its own ticket's folder, whatever it writes there:
+# the decisions people made on it, and which checkouts its later runs use (a
+# path there could point a later run's test collection at code this run wrote).
+_NOT_THE_RUNS = frozenset({"state/approvals.yaml", "repositories.overlay.yaml"})
+
+
+def _box(port):
+    """The outputs of the run container on `port`, where the dashboard mounts
+    them (QF_RUN_OUTPUTS_DIR/<port>). None: runs write the shared outputs."""
+    base = os.environ.get("QF_RUN_OUTPUTS_DIR", "")
+    return Path(base, str(port)) if base and port else None
+
+
+def _open_under(top, rel):
+    """The regular file `rel` under `top`, open for reading, or None. Nothing
+    on the way is followed if it is a symlink: a run put the files there, and
+    the dashboard reads them with access the run does not have (its own
+    secrets, the pod's service-account token)."""
+    parts = Path(rel).parts
+    if not parts or ".." in parts or Path(rel).is_absolute():
+        return None
+    try:
+        fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        for part in parts[:-1]:
+            fd, parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd), fd
+            os.close(parent)
+        # O_NONBLOCK: a FIFO the run left would otherwise block the open.
+        f = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(os.fstat(f).st_mode):
+        os.close(f)
+        return None
+    return os.fdopen(f, "rb")
+
+
+def _listing(top):
+    """({path: sha256} of the regular files under `top`, {its directories}),
+    paths relative to `top`, no symlink followed."""
+    files, dirs = {}, set()
+    if os.path.islink(top) or not os.path.isdir(top):
+        return files, dirs
+    for root, _, names, _ in os.fwalk(top, follow_symlinks=False):
+        rel = os.path.relpath(root, top)
+        if rel != ".":
+            dirs.add(rel)
+        for name in names:
+            path = os.path.normpath(os.path.join(rel, name))
+            f = _open_under(top, path)
+            if f:
+                with f:
+                    files[path] = hashlib.file_digest(f, "sha256").hexdigest()
+    return files, dirs
+
+
+def _hand_over(box, jira_id):
+    """Give a run container its ticket's folder and nothing else. Returns what
+    the folder held, for _take_back."""
+    _empty(box)
+    src = pipeline_runner._outputs_dir() / jira_id
+    if src.is_dir() and not src.is_symlink():
+        shutil.copytree(src, box / jira_id, symlinks=True)
+    return _listing(box / jira_id)
+
+
+def _take_back(box, jira_id, before):
+    """Bring what the run changed in its ticket's folder to the shared outputs.
+
+    Only what it changed: a file it left alone stays as it is there (a note
+    someone added during the run is kept), and one it removed goes only if
+    nobody changed it since. Never _NOT_THE_RUNS, never a symlink, and never
+    outside the ticket's folder."""
+    files, dirs = _listing(box / jira_id)
+    held, held_dirs = before
+    dest = pipeline_runner._outputs_dir() / jira_id
+    # Removals first: a path the run turned from a file into a folder, or back, is free for what it wrote.
+    for rel in sorted(set(held) - set(files) - _NOT_THE_RUNS):
+        now = _open_under(dest, rel)
+        if now:
+            with now:
+                unchanged = hashlib.file_digest(now, "sha256").hexdigest() == held[rel]
+            if unchanged:
+                os.unlink(dest / rel)
+    for rel in sorted(held_dirs - dirs, key=len, reverse=True):  # what the run moved or removed
+        try:
+            (dest / rel).rmdir()
+        except OSError:
+            pass  # not empty: something in it is not the run's to remove
+    inside = os.path.join(os.path.realpath(pipeline_runner._outputs_dir()), jira_id)
+    for rel, digest in files.items():
+        if rel in _NOT_THE_RUNS or held.get(rel) == digest:
+            continue
+        target = dest / rel
+        parent = os.path.realpath(target.parent)
+        if parent != inside and not parent.startswith(inside + os.sep):
+            print(f"run agent: not bringing back {jira_id}/{rel}: its folder is a symlink", file=sys.stderr)
+            continue
+        src = _open_under(box / jira_id, rel)
+        if not src:
+            continue
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            part = target.with_name(f".{target.name}.qf-part")
+            with src, open(part, "wb") as out:
+                shutil.copyfileobj(src, out)
+            os.replace(part, target)
+        except OSError as e:
+            print(f"run agent: could not bring back {jira_id}/{rel}: {e}", file=sys.stderr)
+
+
+def progress_text(jira_id, phase, outputs=None):
+    """What a phase has streamed so far (pipeline_runner.progress_path, under
+    `outputs` when given), None when it never ran. A run in a run container
+    with outputs of its own streams there until it ends."""
+    with _lock:
+        agent = next((a for a, key in _in_use.items() if key == f"{jira_id}/{phase}"), None)
+    top = _box(agent) or outputs or pipeline_runner._outputs_dir()
+    f = _open_under(top, f"{jira_id}/.runs/{phase}.jsonl")  # refuses '..' and absolute paths
+    if not f:
+        return None
+    with f:
+        return f.read().decode(errors="replace")
+
+
 def dispatch_phase(model, jira_id, phase, **kwargs):
     """pipeline_runner.run_phase, in a run container when the install has them
     (QF_RUN_AGENTS). Same arguments, same result, same exceptions."""
@@ -152,21 +286,34 @@ def dispatch_phase(model, jira_id, phase, **kwargs):
     if not _TOKEN:
         raise RuntimeError("QF_RUN_AGENTS is set but QF_RUN_AGENT_TOKEN is not: "
                            "the dashboard cannot start a run in a run container without it.")
+    if not _JIRA_ID_RE.fullmatch(jira_id):
+        raise ValueError(f"bad ticket id {jira_id!r}")
     body = dict(kwargs, model=model, jira_id=jira_id, phase=phase)
     if not kwargs.get("isolate"):
         body["ambient"] = {v: os.environ[v] for v in _AMBIENT_VARS if os.environ.get(v)}
     body["repos"] = repo_env()
     agent = _claim(f"{jira_id}/{phase}")
+    box, before, refused = _box(agent), None, False
     try:
-        out = _ask(agent, "POST", "/run", body, timeout=pipeline_runner._TIMEOUT + 300)
-    except _Refused as e:
-        raise RuntimeError(f"The run container refused the run ({e}).")
-    except (OSError, ValueError) as e:
-        raise RuntimeError("The run container stopped before the run finished "
-                           f"({type(e).__name__}). What the run wrote so far is kept; run the step again.")
+        if box:
+            before = _hand_over(box, jira_id)
+        try:
+            out = _ask(agent, "POST", "/run", body, timeout=pipeline_runner._TIMEOUT + 300)
+        except _Refused as e:
+            refused = True
+            raise RuntimeError(f"The run container refused the run ({e}).")
+        except (OSError, ValueError) as e:
+            raise RuntimeError("The run container stopped before the run finished "
+                               f"({type(e).__name__}). What the run wrote so far is kept; run the step again.")
     finally:
-        with _lock:
-            _in_use.pop(agent, None)
+        try:
+            if box:
+                if before is not None and not refused:
+                    _take_back(box, jira_id, before)
+                _empty(box)  # the next run here, maybe someone else's, sees none of it
+        finally:
+            with _lock:
+                _in_use.pop(agent, None)
     err = out.get("error")
     if err:
         raise (ValueError if err.get("type") == "ValueError" else RuntimeError)(err.get("message") or "the run failed")
@@ -272,21 +419,27 @@ def _clean_up() -> None:
                 os._exit(1)
             time.sleep(0.02)
     for scratch in filter(None, os.environ.get("QF_RUN_SCRATCH_DIRS", "").split(":")):
-        try:
-            entries = list(os.scandir(scratch))
-        except OSError:
-            continue
-        for entry in entries:
-            if os.path.ismount(entry.path):  # a volume mounted inside it is not this run's to empty
-                continue
-            if entry.is_dir(follow_symlinks=False):
-                shutil.rmtree(entry.path, ignore_errors=True)
-            else:
-                try:
-                    os.unlink(entry.path)
-                except OSError:
-                    pass
+        _empty(scratch)
     _make_home()
+
+
+def _empty(directory) -> None:
+    """Remove everything in `directory`, following no symlink, and leave a
+    volume mounted inside it alone."""
+    try:
+        entries = list(os.scandir(directory))
+    except OSError:
+        return
+    for entry in entries:
+        if os.path.ismount(entry.path):  # a volume mounted inside it is not this run's to empty
+            continue
+        if entry.is_dir(follow_symlinks=False):
+            shutil.rmtree(entry.path, ignore_errors=True)
+        else:
+            try:
+                os.unlink(entry.path)
+            except OSError:
+                pass
 
 
 def _make_home() -> None:

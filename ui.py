@@ -7575,12 +7575,9 @@ def _live_progress(jira_id: str, phase: str) -> dict:
     make this show up in a profile.
     """
     try:
-        from pipeline_runner import progress_path, _parse_stream
+        from pipeline_runner import _parse_stream
         live_usage = run_agent.live_usage  # asks the run's own container when it has one
-        try:
-            raw = progress_path(jira_id, phase).read_text(errors="replace")
-        except FileNotFoundError:
-            raw = ""
+        raw = run_agent.progress_text(jira_id, phase) or ""  # from the run's container while it runs there
         steps, _, _, model = _parse_stream(raw)
         live = live_usage(jira_id, phase, raw)
     except Exception:
@@ -7608,12 +7605,12 @@ def get_run_log(jira_id: str, phase: str, raw: bool = False):
         raise HTTPException(400, f"Unknown phase: {phase}. Valid: {_VALID_PHASES}")
     if _safe_path_segment(jira_id) != jira_id:
         raise HTTPException(400, "Invalid ticket id")
-    path = OUTPUTS / jira_id / ".runs" / f"{phase}.jsonl"
-    if not path.is_file():
+    stream = run_agent.progress_text(jira_id, phase, OUTPUTS)  # a running step's from its run container
+    if stream is None:
         raise HTTPException(404, f"No run log for {jira_id} {phase}: it has not run on this dashboard, "
                                  "or ran before run logs were kept.")
     from pipeline_runner import _redact_secrets, render_stream
-    stream = _redact_secrets(path.read_text(errors="replace"))
+    stream = _redact_secrets(stream)
     if raw:
         return PlainTextResponse(stream, headers={
             "Content-Disposition": f'inline; filename="{jira_id}-{phase}.jsonl"'})

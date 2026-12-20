@@ -34,6 +34,8 @@ data:
   {{- end }}
   # One run agent per run container, on localhost.
   QF_RUN_AGENTS: {{ join "," $ports | quote }}
+  # Where the dashboard mounts each run container's own outputs (<dir>/<port>).
+  QF_RUN_OUTPUTS_DIR: /runs
   # The checkouts the dashboard clones and the runs read: on a volume every
   # container mounts.
   QF_REPOS_DIR: /repos
