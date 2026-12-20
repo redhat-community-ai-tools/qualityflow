@@ -61,6 +61,20 @@ def test_a_source_pasted_as_is_is_refused():
     assert sum("flattened manifest" in p for p in problems) == 2  # a manifest, a transcript
 
 
+def test_a_reworded_source_is_refused_too():
+    reworded = PASTED.replace("Test that [Storage][Feature] Set up and validate a cluster.",
+                              "Test that  Set up and validate a cluster.")
+    reworded = reworded.replace("    3. Validate the cluster",
+                                "    3. Perform Test Case PROJ-3 - set up the cluster\n"
+                                "    4. sg_persist -i -k /dev/sda. LIO-ORG disk1 4.0. Peripheral device type: disk. "
+                                + "PR generation=0x0, there are NO registered reservation keys. " * 5)
+    problems = vs.pse_form_problems(reworded)
+    assert any("source's title" in p for p in problems)
+    assert any("runs another case" in p for p in problems)
+    assert sum("flattened manifest" in p for p in problems) == 3  # the long transcript too
+
+
 def test_a_case_in_the_repos_form_passes():
     assert vs.pse_form_problems(WRITTEN) == []
     assert vs.pse_form_problems("[NEGATIVE] Test that a full disk refuses a write.\n") == []
+    assert vs.pse_form_problems("Test that Windows Server failover clustering keeps the disk.\n") == []

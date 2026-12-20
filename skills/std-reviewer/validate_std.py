@@ -392,9 +392,15 @@ def pse_form_problems(doc):
         elif re.search(r"https?://", item):
             out.append("Expected %r is a link: state what the step must achieve" % item[:60])
     for item in section_items(doc, "Steps"):
-        if re.search(r"\bapiVersion:|\bkind:\s*\w", item) or item.count("; ") >= 6:
+        if re.search(r"\bapiVersion:|\bkind:\s*\w", item) or item.count("; ") >= 6 or len(item) > 300:
             out.append("step %r is a flattened manifest or transcript: name the resource and the fields "
                        "that matter, or the command and its result" % item[:60])
+        elif re.match(r"(perform|run|execute)\b.*\b[A-Z][A-Z0-9_]*-\d+", item, re.I):
+            out.append("step %r runs another case: name the state it leaves as a precondition" % item[:60])
+    # A source title read after "Test that": "Test that  Set up and validate ...", "Test that Live Migration - ...".
+    if re.match(r"Test that(\s{2,}|\s+(-|Set|Create|Validate|Verify|Run|Perform|Check|Should|Live|Install|Configure)\b)",
+                first):
+        out.append("its description %r is the source's title, not \"Test that <behaviour>\"" % first[:60])
     return out
 
 
