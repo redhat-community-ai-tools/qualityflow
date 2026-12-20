@@ -77,8 +77,8 @@ and stub <-> scenario coverage by id (EXISTING_COVERAGE scenarios, and with
 `Jira:` when it does not (bug fixes and other non-STP inputs) — exactly one of
 the two, per test. With no STP, `document_metadata.jira_url` replaces
 `stp_reference`. A scenario with its own `jira_url` must be linked by that exact
-URL in its test. A scenario with a `polarion_id` must list
-`polarion("{polarion_id}")` under its test docstring's `Markers:`, and no stub
+URL in its test. A scenario with a `polarion_id` (one id, or a list) must list
+`polarion("ID")` for each under its test docstring's `Markers:`, and no stub
 may carry a live `pytest.mark.polarion` with a real id (a repo's sync job can
 mark the case Automated from it). A scenario whose `source_pse` is
 `partial` or `missing` needs a `Source:` line naming the proposed sections.

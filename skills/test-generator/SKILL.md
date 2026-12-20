@@ -442,7 +442,8 @@ class TestFeature:
   `summary.yaml`: the `[TS-…]` docstring tag plus each file's `scenarios` list
   keep the traceability (scripts/qf_record_ci.py reads both).
 - A scenario with a `polarion_id` (a case migrated from Polarion) gets
-  `@pytest.mark.polarion("{polarion_id}")` with its real id, whatever the
+  `@pytest.mark.polarion("{polarion_id}")` with its real id (one decorator per id
+  when it lists several), whatever the
   Polarion Toggle says, stacked above `qf_test_id`. Its stub listed the id under
   `Markers:`; now the test is implemented, the real decorator is right (a
   repo's sync job may then mark the case Automated).
@@ -464,7 +465,7 @@ class TestFeature:
 - All scenario IDs in docstrings
 - Every test docstring contains an `STP:` line, or a `Jira:` line when the STD has
   no STP. That line is the scenario's own `jira_url` when it has one.
-- Every scenario with a `polarion_id` has `@pytest.mark.polarion("{polarion_id}")`
+- Every scenario with a `polarion_id` has `@pytest.mark.polarion("ID")` for each of its ids
 - When the repo registers `qf_test_id`, every `def test_*` has a matching
   `@pytest.mark.qf_test_id(...)` decorator
 - Every scenario with an STD `marker` has that `@pytest.mark.{marker}` decorator

@@ -700,12 +700,23 @@ stub whose Expected is a bare "Done"/"Passed" or a link, whose step is a
 flattened manifest or transcript, or whose description keeps the source's
 bracketed tags ("Test that [Storage] ...").
 
-**A migrated case is always one stub,** even when its source lists several
-expected results: list them all under `Expected:` (the repo's STD guide allows
-several assertions that verify one behaviour). This is the one exception to the
-Single-Expected Rule below. Never split a migrated case: its Polarion id belongs
-to exactly one test. When the scenario has `step_results`, an expected result
-that belongs to one step names it: `- (step 2) The service is running`.
+**A migrated case follows the Single-Expected Rule like any other test.** A
+team reviewed migrated cases as one test each and asked for one check per test,
+setup as preconditions. So:
+
+- A case whose source checks several things becomes several tests, one per
+  check, each listing the case's `polarion("{polarion_id}")` under `Markers:`.
+- A check several cases share (the same action and the same expected result,
+  differing in a parameter or in nothing) is one test that lists every one of
+  their ids, one `- polarion("ID")` entry each, often with a `Parametrize:`
+  section whose values name their cases (`- paused [Polarion: PROJ-2]`).
+- Every case keeps at least one test. Cases sharing a test share one Jira
+  requirement (a test has one `Jira:` line), and sit in one folder.
+- Expected results never name a step ("(step 2) ..."): a test with one check
+  has nothing to point at.
+
+The STD scenario behind each test carries those ids in `polarion_id`: one id,
+or a list.
 
 **Enforcement:** When `polarion: true`, the stub-generator MUST NOT output any
 Python test stub file without `import pytest` at the top and
@@ -801,8 +812,7 @@ Write the one statement as a single bullet, the form the templates above use.
 
 If multiple assertions test genuinely different aspects, that is a signal that the
 scenario should be split into separate tests (one per aspect). Flag this during
-generation and produce separate stubs. **Exception:** a migrated case (a scenario
-with a `polarion_id`) keeps every expected result its source lists, in one stub
+generation and produce separate stubs. A migrated case is split the same way
 (see **Polarion Marker**).
 
 **Baseline vs Outcome verification:**
@@ -900,7 +910,7 @@ Stub generation succeeds when:
 - Every stub has PSE documentation (Preconditions/Steps/Expected)
 - Every stub carries its own `STP:` line (not just the file header)
 - Each test verifies **ONE thing** with ONE Expected (a migrated Polarion case
-  keeps all its source's expected results in one stub)
+  split per check; every case on at least one test)
 - Related tests are grouped (classes in Python, top-level funcs in Go)
 - Stubs are excluded from execution (PendingIt/t.Skip/__test__=False)
 - Negative tests are marked with `[NEGATIVE]`

@@ -224,7 +224,11 @@ generating an STD from a malformed list.
   folder later.
 - `external_id` is carried into the STD scenario unchanged, so a migrated test
   can be traced back to its source record. It produces no marker in the stubs.
-- `polarion_id` is carried into the STD scenario unchanged. Its stubs list
+- `polarion_id` is carried into the STD scenarios that test the case. One STD
+  scenario is one test: a case that checks several things becomes one STD
+  scenario per check, each with the case's `polarion_id`, and a check several
+  cases share is one STD scenario whose `polarion_id` lists all their ids (they
+  share one `jira_url`). Every case keeps at least one STD scenario. Its stubs list
   `polarion("{polarion_id}")` under the test docstring's `Markers:`, whatever the
   project's `polarion` toggle says, and get no polarion decorator: a repo's
   sync job can mark the case Automated from a merged marker line, and a stub is

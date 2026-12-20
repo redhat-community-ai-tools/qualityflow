@@ -574,10 +574,12 @@ def python_stubs(path, text, rep, by_id, tier_marks=None):
             rep.fail("stubs.test_id_tag", "%s: docstring has no [TS-...] tag" % where)
         ids += own
         for tid in own:
-            pid = by_id.get(tid, {}).get("polarion_id")
-            if pid and pid not in MARKERS_POLARION.findall(markers_block(doc)):
-                rep.fail("stubs.polarion_marker",
-                         '%s: no `- polarion("%s")` under its docstring Markers:' % (where, pid))
+            # One case's id, or a list when the test checks what several cases share.
+            pids = by_id.get(tid, {}).get("polarion_id") or []
+            for pid in [pids] if isinstance(pids, str) else pids:
+                if pid not in MARKERS_POLARION.findall(markers_block(doc)):
+                    rep.fail("stubs.polarion_marker",
+                             '%s: no `- polarion("%s")` under its docstring Markers:' % (where, pid))
             problem = source_problem(doc, by_id.get(tid, {}))
             if problem:
                 rep.fail("stubs.source_note", "%s: %s" % (where, problem))
@@ -1133,6 +1135,16 @@ def self_test(tmp):
     migrated["scenarios"][0]["jira_url"] = "https://j/browse/PROJ-70"  # a prefix is not a match
     assert validate(migrated, tmp, GOOD_STP, dirs).checks["stubs.per_test_reference"] == "fail"
     migrated["scenarios"][0]["jira_url"] = "https://j/browse/PROJ-7"
+    # A test checking what two cases share lists both ids; a missing one fails.
+    migrated["scenarios"][0]["polarion_id"] = ["PROJ-9", "PROJ-11"]
+    assert validate(migrated, tmp, GOOD_STP, dirs).checks["stubs.polarion_marker"] == "fail"
+    with open(stub) as f:
+        both = f.read().replace('            - polarion("PROJ-9")\n',
+                                '            - polarion("PROJ-9")\n            - polarion("PROJ-11")\n')
+    open(stub, "w").write(both)
+    assert validate(migrated, tmp, GOOD_STP, dirs).checks["stubs.polarion_marker"] == "pass"
+    open(stub, "w").write(both.replace('            - polarion("PROJ-11")\n', ""))
+    migrated["scenarios"][0]["polarion_id"] = "PROJ-9"
     # A link checker's comment may follow the URL; other text may not.
     assert links_jira("        Jira: https://j/browse/PROJ-7  # <skip-link-check>", "https://j/browse/PROJ-7")
     assert not links_jira("Jira: https://j/browse/PROJ-70  # x", "https://j/browse/PROJ-7")

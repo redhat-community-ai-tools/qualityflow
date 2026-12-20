@@ -84,7 +84,7 @@ exit 2 means a usage or input problem.
 | — | `migrate.py teams RUN teams.yaml` | the team map frozen into the run |
 | W2 | `migrate.py triage RUN queue`, the triagers, then `migrate.py triage RUN merge` | every eligible case has a verdict, or a named hold |
 | W3 | `migrate.py review RUN sheets`, then `review RUN import review/TEAM.csv`, then `review RUN calibrate` | every case has a decision or an explicit hold; calibration written |
-| W4 | `migrate.py scenarios RUN --team T`, `/std-builder {TRACKING_KEY}`, `migrate.py place RUN --team T`, `migrate.py package RUN --team T` | one stub per approved case, each placed, the package checks pass |
+| W4 | `migrate.py scenarios RUN --team T`, `/std-builder {TRACKING_KEY}`, `migrate.py place RUN --team T`, `migrate.py package RUN --team T` | every approved case on at least one stub, each placed, the package checks pass |
 | W5 | `migrate.py stage RUN --team T --checkout ~/tests-fresh [--checks]`, open the PR by hand, then `record-pr` | one reviewed PR per team; ledger has its URL and the stubs' final paths |
 | W6 | `migrate.py reconcile RUN --tests-repo ~/tests-main [--sync-verified]`, the owner applies, then `migrate.py verify RUN fresh.csv` | the fresh export matches the proposal |
 
@@ -302,10 +302,15 @@ export.
    with Python 3.11 or later, `tox.ini`, `setup.cfg`). It refuses a case placed
    outside the team's roots (moved since `place`). It checks every module: it
    parses, every test has `__test__ = False` (a skip is still collected) and no
-   body or fixtures, one ID per test, matching an approved case placed there,
-   its own `Jira:` line, no live marker the repo's sync matches (markers
+   body or fixtures, at least one ID per test, each an approved case placed
+   there, and one `Jira:` line, its cases' own (cases sharing a test share their
+   requirement), no live marker the repo's sync matches (markers
    carrier), the profile's marks and Jira suffix, no unregistered marks, no HTML from the export, no ID or module
-   name already in the repo, and one stub per approved case.
+   name already in the repo, and every approved case on at least one stub. A
+   case may be on several tests (one per check) and a test may carry several
+   cases (a check they share), as std-orchestrator's scenario-list rules allow;
+   the cases of one test must be placed in one folder. The manifest lists each
+   test's `polarion_ids`, and the ledger each case's `package.paths` and `nodes`.
    `package/T/manifest.json` lists every file and test.
 
 ### W5: one PR per team
