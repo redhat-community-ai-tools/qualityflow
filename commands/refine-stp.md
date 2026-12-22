@@ -295,7 +295,8 @@ touched — Steps 4.3 and 4.4.5 revert by group, and the log reports by group.
   - 5-10 word description
   - Include positive and negative variants
 - Add new scenarios to Section III under the appropriate requirement
-- Assign tier and priority per existing conventions
+- Assign a priority per existing conventions, and add the scenario to
+  `{JIRA_ID}_scenario_tiers.yaml` with its tier and why (stp-generator Section III)
 - Then run scenario-builder "Goals and scenarios are not duplicated" over the
   whole of Section III and the Testing Goals: a new scenario that restates or
   continues an existing one is merged into it, not added beside it
@@ -311,11 +312,14 @@ touched — Steps 4.3 and 4.4.5 revert by group, and the log reports by group.
   the current one — keep every fact, move it to where the template puts it
 - Add missing sections, fix section ordering, correct heading levels
 
-**Rule J violations (One Tier per Row):**
+**Rule J violations (Tiers and Test Design in the STP):**
 
-- Find rows with multiple tiers listed
-- Split each into separate entries, one per tier
-- Preserve all other content in each split entry
+- A tier or test type in Section III: move it to that scenario's entry in
+  `outputs/{JIRA_ID}/stp/{JIRA_ID}_scenario_tiers.yaml` (create the file for an STP
+  written before it existed, with a `why` per scenario from **tier-classifier**)
+- Steps, preconditions, exact values or `*Details:*` under a scenario: move them to
+  its `std_notes` there, and leave one sentence with the action and what passes it
+- Snapshot and roll back this file together with the STP (Steps 4.1.5 and 4.4.5)
 
 **Rule K contradictions (Scope vs Section III):**
 
@@ -359,6 +363,11 @@ touched — Steps 4.3 and 4.4.5 revert by group, and the log reports by group.
 - Before applying, check it against `jira_data` and the STP template; if it
   conflicts, skip it and record it as not applied with the reason
 - Record each item's outcome (applied / not applied + reason) for the log
+- **A request for more depth in a scenario** (steps, exact fields, order, repetitions,
+  how to measure) is applied to the scenario's `std_notes` in
+  `{JIRA_ID}_scenario_tiers.yaml`, not to the STP: log it as "Kept for the STD". What
+  the STP itself takes from it is the pass criterion, when that was missing
+- **A request to change a scenario's tier** edits `tier` and `why` in that file only
 
 **General rules for all edits:**
 

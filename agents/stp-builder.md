@@ -279,7 +279,8 @@ apply the following skills in sequence:
 
 1. **requirement-mapper** — map Jira requirements to testable scenarios
 2. **scenario-builder** — build test scenario descriptions
-3. **tier-classifier** — classify scenarios as Unit/Tier1/Tier2
+3. **tier-classifier** — classify scenarios; the tier and why go to
+   `{JIRA_ID}_scenario_tiers.yaml`, never into the STP (stp-generator Rule J)
 4. **template-engine** — apply the official STP template structure
 5. **table-generator** — format markdown tables
 
@@ -296,7 +297,8 @@ Write the final STP to the output directory:
 mkdir -p $FULLSEND_OUTPUT_DIR
 ```
 
-Save the STP file as `$FULLSEND_OUTPUT_DIR/{JIRA_ID}_test_plan.md`.
+Save the STP file as `$FULLSEND_OUTPUT_DIR/{JIRA_ID}_test_plan.md`, and the
+scenario tiers file beside it as `{JIRA_ID}_scenario_tiers.yaml`.
 
 Also write a summary file as `$FULLSEND_OUTPUT_DIR/summary.yaml`:
 
@@ -314,7 +316,7 @@ source_constants_count: 3          # number of constants extracted (0 if skipped
 
 ### Step 7: Keep the STP for the STD stage, and open the team's PR
 
-Copy the STP to the path the STD stage reads
+Copy the STP, and its scenario tiers file beside it, to the path the STD stage reads
 (`outputs/{JIRA_ID}/stp/{JIRA_ID}_test_plan.md`; std-builder Step 1 reads
 exactly this path). Do not commit it to the QualityFlow repo: `outputs/` is
 gitignored there, and the STP belongs in the team's design-docs repo.

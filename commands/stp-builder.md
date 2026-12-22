@@ -96,6 +96,9 @@ Skip this step when `$ARGUMENTS` has `--generate`, or the project has no
    imported_at: <UTC ISO timestamp>
    ```
 
+   Remove `{JIRA_ID}_scenario_tiers.yaml` when an earlier generated STP left one:
+   its ids are that STP's, not this one's.
+
 3. **Approval.** A file on the default branch was approved when it merged:
    record the gate with
    `python skills/pipeline-state/state.py approve {JIRA_ID} stp --by "merged in {full_name}"`. A file from an open pull request is still a draft:
@@ -181,6 +184,8 @@ When `stp_review` is enabled (the default), one invocation ends with a
 
 - STP: `outputs/{JIRA_ID}/stp/{JIRA_ID}_test_plan.md`
 - Review report: `outputs/{JIRA_ID}/reviews/{JIRA_ID}_stp_review.md`
+- Scenario tiers: `outputs/{JIRA_ID}/stp/{JIRA_ID}_scenario_tiers.yaml` — the tier of each
+  scenario and why (the STP itself names no tier)
 
 Close with a short summary: initial verdict → final verdict (and refinement
 iterations, if the loop ran), then the next step —

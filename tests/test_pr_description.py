@@ -103,7 +103,7 @@ def test_an_stp_pr_is_described_by_what_the_stp_counts():
         "([PROJ-1](https://jira.example.com/browse/PROJ-1)): `stps/sig-storage/online-vm-snapshots.md`.\n\n"
         "- Feature maturity: TP 4.22, GA 5.0\n"
         "- 3 testing goals (2 P0, 1 P1)\n"
-        "- 3 test scenarios (1 Tier 1, 2 Tier 2), traced to PROJ-1, PROJ-2")
+        "- 3 test scenarios, traced to PROJ-1, PROJ-2")
     assert fields[0][2] == "[VEP 7](https://example.com/veps/7)"
     # A plan that states none of it is still described, by its ticket and path.
     what, fields = ui._stp_pr_text("PROJ-1", "", "# plan\n- **Enhancement(s):** [Links to enhancement(s)]\n", "stps/x/PROJ-1.md")

@@ -73,7 +73,7 @@ The skill checks the STP against the template it was built from. It passes
 that template as `--template`, as described in its How to Run section, so a
 team's own template sets the sections, labels and per-item fields. On top of
 that, every team gets QF's contract: the `# {project_context.stp_header}`
-header, the Section III entry format with inline tier tags, unique `TS-{NN}`
+header, the Section III entry format without tiers or steps, unique `TS-{NN}`
 ids and requirement summaries, no code blocks, no generic scenarios, and no
 status prose where a `[Name/Date]` placeholder belongs.
 

@@ -22,7 +22,7 @@ and in auto mode when the project defines `scenario_tiers` (labels only).
 
 **Where `available_tiers` comes from:** the project's `tier*.yaml` configs in
 tier mode; `project_context.scenario_tiers` in auto mode. With `scenario_tiers`,
-the label is the bare `tier` value (`Tier 3`, written inline as `[Tier 3]`),
+the label is the bare `tier` value (`Tier 3`),
 only the listed tiers are valid (no built-in `Unit Tests` — unit tests are the
 developers' and never appear in Section III), and `repo_rules.testing_tiers`,
 when fetched, is the authoritative definition to decide by. Note that Tier 3 is
@@ -67,6 +67,10 @@ classification:
   test_type: Tier 1 (Functional)
   reasoning: Tests single feature (password reset) in isolation
 ```
+
+The STP shows neither: stp-generator writes the tier and the `reasoning` (as
+`why`) to `{JIRA_ID}_scenario_tiers.yaml`, where a person reads it to agree or
+disagree. Say what in this scenario decides the tier, not the tier's definition.
 
 ## Valid Test Types
 

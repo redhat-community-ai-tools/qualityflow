@@ -232,7 +232,8 @@ These are the bundled template's; a team's own template sets its own.
 - Checkbox items use `- [ ] **Label**` with the template's italic prompt lines as sub-items
 - Risk categories are bold labels; entries under them use `- **Risk:**` / `- **Mitigation:**`
 - Test environment uses `- **Component:** configuration details`
-- Section III uses bullet items with requirement ID, summary, scenarios, tier, and priority
+- Section III uses bullet items with requirement ID, summary, scenarios and priority; never a tier or test type,
+  even when the team's template shows one (stp-generator Rule J)
 
 ### Scenario IDs
 
@@ -362,7 +363,6 @@ content:
       - requirement_id: <Jira issue key, or REQ-{JIRA_KEY}-{NN} for a fine-grained sub-requirement — never a ticket-less id>
         requirement_summary: <summary>
         test_scenarios: <scenarios, each with a stable TS-{NN} heading id — see Scenario IDs>
-        tier: <Tier 1 or Tier 2>
         priority: <priority>
       - ...
 
@@ -403,7 +403,7 @@ function, a phase tag on a priority). Never rename the team's headings to these.
 - [ ] Human-only fields keep the template placeholder (`[Name/Date]`), never "Pending"/"TBD" prose
 - [ ] Section II.6 does NOT exist (Known Limitations moved to I.2)
 - [ ] Section III.1 uses bullet-based format (not table)
-- [ ] Each Section III.1 item has exactly one tier
+- [ ] No Section III.1 item carries a tier, a test type or test steps
 - [ ] Section III.2 (Source Constants) present only if STP Builder extracted constants
 - [ ] Source Constants values are backtick-wrapped and verbatim from source code
 - [ ] Requirement IDs are Jira issue keys, or `REQ-{JIRA_KEY}-{NN}` for a fine-grained

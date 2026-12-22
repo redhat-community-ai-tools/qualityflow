@@ -63,6 +63,8 @@ within each scenario in the STD YAML.
     - `tier`: Tier classification (e.g., "Tier 1", "Tier 2")
     - `priority`: Priority (e.g., "P0", "P1", "P2")
     - `description`: Scenario description text
+    - `std_notes` (optional): test design kept out of the STP — work each note
+      into this scenario's preconditions, steps or expected results
     - `requirement_id`: Requirement ID (e.g., "PROJ-59657")
     - `requirement_ids` (optional): Full requirement reference list for this
       scenario (Jira keys and/or fine-grained `REQ-{JIRA_KEY}-{NN}` ids) —

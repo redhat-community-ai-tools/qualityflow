@@ -160,7 +160,7 @@ to the specific rule using these patterns:
 | F | "wrong version", "version mismatch", "outdated version" | template-engine |
 | G | "standard tool listed", "Ginkgo listed", "pytest listed", "remove from tools" | template-engine |
 | H | "duplicate risk", "risk already listed", "redundant risk" | template-engine |
-| J | "multiple tiers", "one tier per row", "split tiers" | template-engine |
+| J | "too detailed", "belongs in the STD", "steps in a scenario", "remove the tier" | scenario-builder |
 | K | "scope contradicts", "inconsistent with Section III", "regression scenario" | scenario-builder |
 | L | "not SMART", "vague goal", "unmeasurable" | template-engine |
 | P | "missing priority", "wrong priority", "priority should be" | tier-classifier |

@@ -163,20 +163,23 @@ When stp-generator passes the team's template or review rules
 (`repo_rules.stp_template`, `repo_rules.stp_review_rules`), write scenarios in
 the form they show. The template's scenario slot and its examples set the shape
 and about how long a scenario is, and a rule the team states about scenarios (a
-pass criterion, a tier tag, a role) is followed as written. The format below is
+pass criterion, a role) is followed as written. Two things are never copied from it
+into the STP: a tier or test-type tag, and test design (stp-generator Rule J). The format below is
 the default for a team that states none.
 
 ### Format
 
 - One sentence: it starts with the action (Create, Submit, Upgrade) or with
   Verify, and it ends with the observable result
-- As short as stating both allows; never a second sentence (two clauses
-  joined by a semicolon are one)
+- As short as stating both allows, 15 to 25 words as a rule and never over 35;
+  never a second sentence (two clauses joined by a semicolon are one)
 - The description carries no tier or type label: that stays in
-  `suggested_tier`, and stp-generator writes it on the scenario line
+  `suggested_tier`, and stp-generator writes it to the scenario tiers file
 - "works", "works correctly", "as expected", "is handled" are not results:
   say what is observed
-- NO step lists and NO preconditions: those belong in the STD
+- NO step lists, preconditions or `*Details:*` sub-items: those belong in the
+  STD. When the source gives one worth keeping (a field to compare, an order
+  that matters), return it in the scenario's `std_notes` list
 - NO commands or API calls; a value only where the result needs one (a
   threshold, a count, the error the user sees)
 - The result is something the user can observe, in the user's terms

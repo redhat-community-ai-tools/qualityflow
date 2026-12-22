@@ -347,7 +347,7 @@ appropriate edit based on the classification:
 - **`restructure` (Rules B, D, E, F, G, H, J):** Compare against template,
   fix structural issues using the Edit tool.
 
-- **`reclassify`:** Update tier assignment in Section III.
+- **`reclassify`:** Update `tier` and `why` for the scenario in `{JIRA_ID}_scenario_tiers.yaml` beside the STP; Section III carries no tier unless the PR's own STP already does, and then change it there.
 
 - **`update-metadata`:** Correct version, date, or component fields.
 

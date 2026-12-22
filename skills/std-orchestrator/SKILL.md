@@ -58,15 +58,15 @@ structure, and everything downstream is identical.
 
 **Read the STP file and extract all test scenarios from Section III (Test Scenarios & Traceability).**
 
-**Expected bullet-based format:**
+**Expected bullet-based format** (no tier: it is in the scenario tiers file, below):
 
 ```markdown
 - **[PROJ-12345]** — As a user, I want to reset a resource
-  - *Test Scenario:* [Tier 1] Verify basic reset operation succeeds
+  - *Test Scenario:* **TS-01**: Verify basic reset operation succeeds
   - *Priority:* P0
 
 - **[PROJ-12345]** — As a user, I want to verify reset preserves state
-  - *Test Scenario:* [Tier 1] Verify reset preserves pod UID
+  - *Test Scenario:* **TS-02**: Verify reset preserves the instance's identity
   - *Priority:* P0
 ```
 
@@ -85,12 +85,21 @@ its Tier column the classification:
 
 - Requirement ID (Jira key from `**[ID]**`, or the table's Requirement ID cell)
 - Requirement summary (text after `—`)
-- Test type classification from test scenario:
-  - Tier mode: `[Tier 1]`, `[Tier 2]`
-  - Auto mode: `[unit]`, `[functional]`, `[integration]`, `[e2e]` — or `[Tier N]`
-    when the project defines `scenario_tiers`; store it as `tier` (plus the
-    tier's `marker`, if any, from `project_context.scenario_tiers`), and keep
-    auto mode's detected `code_generation_config` for everything else
+- Classification: a `tier` or a `test_type`, from the first of these that has it:
+  1. `outputs/{JIRA_ID}/stp/{JIRA_ID}_scenario_tiers.yaml`, the entry whose `id` is
+     the scenario's `TS-{NN}`. Its `std_notes`, when present, are test design a
+     reviewer or the generator kept out of the STP: carry them on the scenario
+     and have std-generator work each one into the PSE (preconditions, steps or
+     expected results); none may be dropped silently
+  2. A tag in the STP (`[Tier 1]`, `[functional]`) or its Tier column: STPs
+     written by hand, or before the tiers file existed
+  3. Neither: classify the scenario now with **tier-classifier** (tier mode, or
+     auto mode with `scenario_tiers`), else as test-strategy-resolver does, and
+     write the tiers file with a `why` per scenario, so the choice can be read
+
+  With `scenario_tiers` it is always a `tier` (plus the tier's `marker`, if any,
+  from `project_context.scenario_tiers`), and auto mode's detected
+  `code_generation_config` stays for everything else
 - Priority (P0, P1, P2)
 - Scenario description (from `*Test Scenario:*` line)
 - Coverage status (if present): `[EXISTING_COVERAGE]`, `[PARTIAL_COVERAGE]`
@@ -105,11 +114,12 @@ scenarios:
     marker: "tier3"               # optional — from scenario_tiers, e.g. a Tier 3 marker
     priority: "P0"
     description: "Verify basic reset operation succeeds"
+    std_notes: ["..."]            # optional, from the scenario tiers file
     coverage_status: "NEW"        # optional, defaults to NEW
   - scenario_id: 2
     tier: "Tier 1"
     priority: "P0"
-    description: "Verify reset preserves pod UID"
+    description: "Verify reset preserves the instance's identity"
     coverage_status: "EXISTING_COVERAGE"
     covered_by:
       - test_function: "TestResetPreservesPodUID"

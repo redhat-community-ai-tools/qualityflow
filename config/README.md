@@ -160,9 +160,10 @@ stp_document:
   header: "My Project Test plan"
 ```
 
-**scenario_tiers** (optional, auto mode) -- Label Section III scenarios with
-your team's tiers instead of auto mode's test types (`functional`, `e2e`, ...).
-Labels only: stubs and tests are still generated from the auto-detected
+**scenario_tiers** (optional, auto mode) -- Classify scenarios by your team's
+tiers instead of auto mode's test types (`functional`, `e2e`, ...). The tier and
+the reason for it are in `{JIRA_ID}_scenario_tiers.yaml` beside the STP (the STP
+names none), and from there in the STD. Labels only: stubs and tests are still generated from the auto-detected
 framework, and the STD counts scenarios in `tier_counts` instead of per-type
 counts. tier-classifier decides by each `description` (and by
 `repo_rules.testing_tiers` when fetched); a `marker` is listed in the stub and
@@ -829,8 +830,8 @@ config directory:
   for STP and STD scenarios (its tests are written elsewhere): unless another,
   enabled config takes the same tier, they get no stubs and no tests, and the
   STD review does not count them as missing (`validate_std.py --config-dir`)
-- **STP labels:** From tier config's `tier` + `display_name` fields
-  (e.g., "Tier 1 (Functional)", "Tier 3 (Specialized)")
+- **Scenario labels:** From tier config's `tier` field, in the scenario tiers
+  file and the STD, never in the STP
 
 ### Auto mode (`test_strategy: "auto"`)
 
@@ -843,7 +844,7 @@ Used by unconfigured projects or projects without a config directory
   `code_generation_config` in the STD YAML (populated by detection)
 - **Routing:** Routes to generators by detected language, not by tier
   counts
-- **STP labels:** Descriptive types ("unit", "functional", "integration",
+- **Scenario labels** (in the scenario tiers file and the STD): descriptive types ("unit", "functional", "integration",
   "e2e") instead of tier numbers
 - **Coverage dedup:** Scenarios with `coverage_status: EXISTING_COVERAGE`
   are skipped (no stubs or tests generated for already-tested behaviors)

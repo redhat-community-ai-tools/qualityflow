@@ -363,10 +363,10 @@ of tier classification:
   detect language, framework, and conventions
 - Scenarios use descriptive labels ("unit", "functional", "integration",
   "e2e") instead of tier numbers — unless `project.yaml` defines
-  `scenario_tiers`, in which case they are labelled `[Tier N]` by
-  tier-classifier (labels only; code generation stays auto, and the STD
-  counts them in `tier_counts`). Use it when the team's reviewers require
-  tiers; a tier's `marker` (e.g. `tier3`) is carried onto its stubs and tests
+  `scenario_tiers`, in which case tier-classifier gives each a tier
+  (labels only; code generation stays auto, and the STD counts them in
+  `tier_counts`). Tiers and test types are in the scenario tiers file and the
+  STD, never in the STP; a tier's `marker` (e.g. `tier3`) is carried onto its stubs and tests
   as a pytest marker
 - Code generators read framework and imports from `code_generation_config`
   in the STD YAML, not from `tier*.yaml` configs
@@ -385,7 +385,7 @@ works for any language; a hit counts only when the test asserts the behaviour.
 With no checkout it records `existing_coverage_check: skipped (<reason>)` and
 the STP says the duplicate check did not run. The stp-generator uses
 this to tag requirements with `coverage_status` (Section III carries
-`[PARTIAL_COVERAGE]` / `[EXISTING_COVERAGE]` after the tier tag):
+`[PARTIAL_COVERAGE]` / `[EXISTING_COVERAGE]` after the scenario id):
 
 | Status | Meaning | STP/STD behavior |
 |--------|---------|------------------|
@@ -418,6 +418,7 @@ outputs/
 └── {JIRA_ID}/
     ├── stp/
     │   ├── {JIRA_ID}_test_plan.md
+    │   ├── {JIRA_ID}_scenario_tiers.yaml (tier of each scenario, why, and notes for the STD)
     │   └── {JIRA_ID}_stakeholders.yaml   (people to review/sign off, Section IV)
     ├── reviews/
     │   ├── {JIRA_ID}_stp_review.md
@@ -501,6 +502,12 @@ STPs follow a project-specific template at `config/projects/{project}/templates/
 
 The STP uses checkbox-based and bullet-list formats (not tables) for most sections.
 Section III uses a bullet-based format: `- **[Jira-ID]** — requirement summary` with indented test scenario and priority.
+
+A scenario is one sentence: the action and what passes it. It carries no tier, test
+type, steps or details (stp-generator Rule J). The tier and the reason for it are in
+`{JIRA_ID}_scenario_tiers.yaml`, and so is test design a reviewer asks for
+(`std_notes`), which std-orchestrator carries into the STD. STPs written by hand, or
+before that file existed, may still carry inline tags; std-orchestrator reads them.
 
 ### Two-Phase Test Generation with Review
 
