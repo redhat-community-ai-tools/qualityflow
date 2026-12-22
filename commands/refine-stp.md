@@ -45,6 +45,23 @@ runs it (with `--no-notes`) whenever its review has critical or major findings.
 - **Conflicts:** A `Human reviewer` item that conflicts with the Jira source data or
   the STP template is not applied; record it under "Not applied" in the refinement
   log with the reason.
+- **Notes from a review bot** (`@<name>[bot]`): a suggestion to weigh, not a team
+  member's request. Check it against the Jira source, the code and the team's own files
+  first. Apply it when it is right and is about the STP; otherwise log it as not applied,
+  with the reason. A bot is often wrong about facts, asks for test steps that belong in
+  the STD (kept in `std_notes`, see Step 4.2), or asks for a tier or an owner's name,
+  which an STP draft does not carry.
+  For each one, record the answer for its thread in
+  `outputs/{JIRA_ID}/reviews/{JIRA_ID}_pr_replies.yaml` (the PR review loop posts it):
+
+  ```yaml
+  replies:
+    - url: "<the comment's link, exactly as in the note>"
+      reply: "Fixed: TS-04 now says what the user sees when the attach fails."
+  ```
+
+  One or two plain sentences: what changed in the document, "Kept for the STD: ...", or
+  "Not changed: ..." with the reason. Never say something is fixed when it was not.
 - **No gate changes:** Do not write `approvals.yaml` or pipeline state — the dashboard
   resets the approval gate after the run.
 

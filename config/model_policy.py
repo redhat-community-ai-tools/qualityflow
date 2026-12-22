@@ -48,6 +48,13 @@ def feature_toggles(root, issue):
     return {**(defaults.get("feature_toggles") or {}), **(project.get("feature_toggles") or {})}
 
 
+def review_bots(root, issue):
+    """The review bots this project lets the PR loop answer (project.yaml
+    `pr_review_bots`: GitHub logins such as "coderabbitai[bot]")."""
+    bots = _project_config(root, issue)[1].get("pr_review_bots")
+    return tuple(str(b) for b in bots) if isinstance(bots, list) else ()
+
+
 def default_model(policy, phase, runtime):
     tier = ("review" if phase in ("stp_review", "std_review") else
             "cheap" if phase in ("collection", "formatting") else "standard")

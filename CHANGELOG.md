@@ -8,6 +8,8 @@ shows the entries you have not seen in a pop-up, and all of them under What's ne
 - A test plan (STP) no longer names a tier. The tier of each scenario, and the reason for it, is in its own document, **Scenario Tiers**, next to the STP on the ticket's page.
 - A scenario in the STP is one sentence: the action and what passes it. Steps, exact values and other test design are kept for the STD instead, including when a reviewer asks for them.
 - The STP check now fails on a tier, numbered steps or a details list in the scenarios, and warns when one is over 35 words.
+- A team can let QualityFlow answer its review bot (CodeRabbit, for example) on the pull requests it opened: it fixes what is right, and says why when it does not.
+- `/learn-from-reviews` finds what reviewers keep asking for, and QualityFlow applies the ones you accept to your team's next test plans.
 - This page: what changed, and a pop-up when there is something new.
 
 ## 2026-12-20: Safer runs, and migrated Polarion cases in your repo's style

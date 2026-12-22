@@ -145,7 +145,9 @@ a person does on the dashboard: queues the comments as reviewer notes (Pull PR c
 `/refine-stp --address-findings` with them (Request changes), commits the documents that changed on
 top of the same PR branch (Push to PR) and posts one summary comment. It reads only comments from
 the repository's owner, its organization's members and its collaborators (anyone else's stay on the
-PR for a person), skips bots and its own comments, never processes a comment twice, and never
+PR for a person) and, when `project.yaml` lists them under `pr_review_bots`, the team's review bots,
+whose threads it also answers (at most 3 passes on a bot's findings alone). It skips other bots and
+its own comments, never processes a comment twice, and never
 force-pushes, merges, closes or relabels. It
 leaves a PR alone when its branch head is not a QualityFlow commit (someone pushed to it), when a
 file it pushed was edited on the PR, or when an STD was already built from the STP. A refine that

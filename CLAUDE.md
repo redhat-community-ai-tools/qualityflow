@@ -154,11 +154,19 @@ uv run pipeline_runner.py review-loop [--label qf-autofix] [--max 2] [--dry-run]
     pull on QualityFlow's open STP PRs
     (outputs/*/state/pr_info.yaml, branch qualityflow/<ticket>), queues them as
     reviewer notes, runs /refine-stp --address-findings, commits the changed
-    documents on the same PR branch and posts one summary comment. Off unless
+    documents on the same PR branch and posts one summary comment. Review bots
+    the project lists in `pr_review_bots` are read too and each of their threads
+    is answered (at most 3 passes on bot findings alone). Off unless
     the team's pr_autofix toggle is true AND a person labelled the PR
     qf-autofix. Never force-pushes, merges, closes or relabels; skips a PR
     whose branch head is not a QualityFlow commit. Schedule it like watch,
     where outputs/ lives, with GH_TOKEN and the model runtime's credentials
+
+/learn-from-reviews {project} [--since YYYY-MM-DD]
+  → reads the review comments people and the project's review bots left on its
+    design-docs PRs and proposes lessons for
+    config/projects/{project}/review_lessons.md, which stp-generator and
+    stp-reviewer apply; a person decides which ones go in
 
 /fix-pr {PR_URL} [--dry-run] [--review-id=ID]
   → Fixes STP/STD documents in a PR based on review comments
