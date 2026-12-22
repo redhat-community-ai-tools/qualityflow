@@ -337,6 +337,13 @@ When asked to edit agents, commands, or skills, always make changes in `agents/`
 When asked to edit project config, always make changes in `config/`.
 Never edit files under `.claude/` or `.cursor/` unless the user explicitly provides the exact path.
 
+## Changelog
+
+`CHANGELOG.md` is what the dashboard's What's new page and pop-up show. A change
+users will notice adds a line under the newest `## YYYY-MM-DD: Title` entry, or a
+new entry once that one is released, in plain words: what is different for them,
+never how it was built. No team, ticket or product names.
+
 ## Key Conventions
 
 ### Test Tier Classification (Tier Mode)

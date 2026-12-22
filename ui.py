@@ -1947,6 +1947,20 @@ def trigger_sync(request: Request, x_api_key: str = Header(default="")):
     return _git_sync()
 
 
+_CHANGELOG_ENTRY_RE = re.compile(r"^## (\d{4}-\d{2}-\d{2}): (.+)$", re.M)
+
+
+@app.get("/api/changelog")
+def changelog():
+    """CHANGELOG.md's entries, newest first, for What's new and its pop-up."""
+    try:
+        parts = _CHANGELOG_ENTRY_RE.split((ROOT / "CHANGELOG.md").read_text())[1:]
+    except OSError:
+        parts = []
+    return {"entries": [{"id": f"{date}: {title}", "date": date, "title": title, "html": _md_to_html(body)}
+                        for date, title, body in zip(parts[::3], parts[1::3], parts[2::3])]}
+
+
 @app.get("/api/status")
 def dashboard_status(request: Request):
     """Dashboard health and sync status."""

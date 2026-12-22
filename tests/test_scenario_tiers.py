@@ -1,12 +1,11 @@
 """The tier of each scenario, and why, is a file beside the STP that names none."""
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 os.environ.setdefault("QF_DEV", "1")
-os.environ.setdefault("QF_OUTPUTS_DIR", tempfile.mkdtemp())
+os.environ.setdefault("QF_OUTPUTS_DIR", str(ROOT / "outputs"))
 os.environ.setdefault("QF_CONFIG_DIR", str(ROOT / "config"))
 sys.path.insert(0, str(ROOT))
 import ui  # noqa: E402 — env must be set before import
