@@ -1,0 +1,38 @@
+# What's new in QualityFlow
+
+What changed for the people who use QualityFlow, newest first. The dashboard
+shows the entries you have not seen in a pop-up, and all of them under What's new.
+
+## 2026-12-22: Shorter test plans, no tiers in them
+
+- A test plan (STP) no longer names a tier. The tier of each scenario, and the reason for it, is in its own document, **Scenario Tiers**, next to the STP on the ticket's page.
+- A scenario in the STP is one sentence: the action and what passes it. Steps, exact values and other test design are kept for the STD instead, including when a reviewer asks for them.
+- The STP check now fails on a tier, numbered steps or a details list in the scenarios, and warns when one is over 35 words.
+- This page: what changed, and a pop-up when there is something new.
+
+## 2026-12-20: Safer runs, and migrated Polarion cases in your repo's style
+
+- A run sees only its own ticket's files, and cannot change the shared copies of your repositories.
+- A case migrated from Polarion is written in the form your tests repo uses for its test descriptions.
+- One Polarion case can cover several tests, and one test several cases.
+
+## 2026-12-16: Reviewer personas
+
+- A team can keep reviewer personas (for example "storage lead") in its own repository. Each one reviews the STP and STD in a pass of its own.
+- A ticket's child issues are read on every run, not only the first.
+- Each run works in its own container, without access to anyone else's credentials.
+
+## 2026-12-14: Plans and pull requests in your team's format
+
+- Scenarios say what passes them, and the STP follows the rules in your team's own repository.
+- A pull request QualityFlow opens fills in the repository's own description template.
+
+## 2026-12-08: Clearer settings
+
+- Project Settings says where each change goes and where each value comes from.
+- An STP your team already wrote is used as it is, and is never pushed back as if QualityFlow wrote it.
+
+## 2026-12-06: Your tickets are yours
+
+- A ticket's documents and runs belong to the person who started it. You can share a ticket, or take one over on purpose.
+- Changes are recorded under your own name when you sign in through the cluster login.

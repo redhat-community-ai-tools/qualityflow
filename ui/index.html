@@ -620,6 +620,10 @@
             </button>
 
             <div class="mt-auto pt-3">
+                <button type="button" onclick="navigateTo('changelog')" id="nav-changelog" class="nav-item">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                    <span>What's new</span>
+                </button>
                 <button type="button" onclick="navigateTo('catalog')" id="nav-catalog" class="nav-item">
                     <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg>
                     <span>Skills &amp; Commands</span>
@@ -1108,6 +1112,7 @@ EOF</code></pre>
                 <div id="runsView" class="hidden fade-in"></div>
                 <div id="traceabilityView" class="hidden fade-in"></div>
                 <div id="agenticView" class="hidden fade-in"></div>
+                <div id="changelogView" class="hidden fade-in"></div>
                 <!-- Coverage screen. The existing coverage dashboard markup
                      (#projectSpecificContent) is relocated in here once at startup so
                      it gets its own destination without duplicating any of it. -->
@@ -6831,7 +6836,7 @@ EOF</code></pre>
     // only exist in the DOM while open, so they're checked first as "topmost".
     document.addEventListener('keydown', function(e) {
         if (e.key !== 'Escape') return;
-        var dynamicOverlayIds = ['styledPromptOverlay', 'styledConfirmOverlay', 'prConfirmOverlay', 'deleteConfirmOverlay'];
+        var dynamicOverlayIds = ['changelogOverlay', 'styledPromptOverlay', 'styledConfirmOverlay', 'prConfirmOverlay', 'deleteConfirmOverlay'];
         for (var i = 0; i < dynamicOverlayIds.length; i++) {
             var el = document.getElementById(dynamicOverlayIds[i]);
             if (el) { el.remove(); return; }
@@ -8233,7 +8238,7 @@ EOF</code></pre>
     }
 
     function hideSectionViews() {
-        ['commandCenterView', 'runsView', 'traceabilityView', 'agenticView', 'coverageView'].forEach(function(id) {
+        ['commandCenterView', 'runsView', 'traceabilityView', 'agenticView', 'coverageView', 'changelogView'].forEach(function(id) {
             var el = document.getElementById(id);
             if (el) el.classList.add('hidden');
         });
@@ -8254,7 +8259,8 @@ EOF</code></pre>
         runs: 'runsView',
         traceability: 'traceabilityView',
         coverage: 'coverageView',
-        agentic: 'agenticView'
+        agentic: 'agenticView',
+        changelog: 'changelogView'
     };
 
     // The coverage dashboard already exists as ~300 lines of static markup inside
@@ -8283,7 +8289,7 @@ EOF</code></pre>
     // themselves sections (a run's full detail, opened from Runs) can still keep the
     // rail agreeing with what the user is looking at.
     function _setNavActive(section) {
-        ['command', 'runs', 'traceability', 'coverage', 'agentic'].forEach(function(s) {
+        ['command', 'runs', 'traceability', 'coverage', 'agentic', 'changelog'].forEach(function(s) {
             var el = document.getElementById('nav-' + s);
             if (el) el.classList.toggle('active', s === section);
         });
@@ -8496,9 +8502,59 @@ EOF</code></pre>
             else if (section === 'runs') _loadRuns(el);
             else if (section === 'traceability') await _loadTraceability(el);
             else if (section === 'agentic') await _loadAgentic(el);
+            else if (section === 'changelog') await _loadChangelog(el);
         } catch (e) {
             setHtml(el, _loadErrorHtml(section + ' view', e, 'renderActiveSection()'));
         }
+    }
+
+    // What's new: every changelog entry on its own page, and the ones this
+    // browser has not seen in a pop-up, once. A first visit gets the newest only.
+    function _changelogHtml(entries) {
+        return entries.map(function(e) {
+            return '<section class="bg-qf-card border border-qf-border rounded-lg p-5 mb-3">' +
+                '<div class="text-xs text-qf-muted mono">' + escapeHtml(e.date) + '</div>' +
+                '<h3 class="text-base font-semibold text-qf-text mt-1">' + escapeHtml(e.title) + '</h3>' +
+                '<div class="md-render text-sm">' + e.html + '</div></section>';  // sanitized by the server
+        }).join('');
+    }
+
+    function _changelogSeen(entries) {
+        if (entries.length) _lsSet('qf_changelog_seen', entries[0].id);
+    }
+
+    async function _loadChangelog(el) {
+        var entries = (await api('/api/changelog')).entries;
+        _changelogSeen(entries);
+        setHtml(el, '<h2 class="text-lg font-semibold text-qf-text mb-4">What\'s new</h2>' +
+            (_changelogHtml(entries) || '<p class="text-sm text-qf-muted">No updates listed.</p>'));
+    }
+
+    async function _announceChangelog() {
+        var entries;
+        try { entries = (await api('/api/changelog')).entries; } catch (e) { return; }  // never in the way of the page
+        if (!entries.length || _activeSection === 'changelog') return;
+        var seen = entries.findIndex(function(e) { return e.id === _lsGet('qf_changelog_seen'); });
+        var fresh = entries.slice(0, seen < 0 ? 1 : seen);
+        if (!fresh.length) return;
+        var overlay = document.createElement('div');
+        overlay.className = 'fixed inset-0 bg-black/60 flex items-center justify-center z-50 backdrop-blur-sm';
+        overlay.id = 'changelogOverlay';
+        overlay.innerHTML =
+            '<div class="bg-qf-surface border border-qf-border rounded-xl p-6 max-w-lg w-full mx-4 shadow-2xl flex flex-col" style="max-height:80vh" role="dialog" aria-modal="true" aria-labelledby="clTitle">' +
+            '<h3 id="clTitle" class="text-lg font-semibold text-qf-text mb-3">What\'s new in QualityFlow</h3>' +
+            '<div class="overflow-y-auto scrollbar-thin">' + _changelogHtml(fresh) + '</div>' +
+            '<div class="flex gap-3 justify-end mt-4">' +
+            '<button id="clAll" class="px-4 py-2 text-sm rounded-lg border border-qf-border text-qf-muted hover:text-qf-text transition-colors">All updates</button>' +
+            '<button id="clOk" class="px-4 py-2 text-sm rounded-lg text-white font-medium bg-qf-accent hover:bg-blue-500 transition-colors">Got it</button>' +
+            '</div></div>';
+        document.body.appendChild(overlay);
+        // Shown is seen, however it is closed (button, backdrop, Escape).
+        _changelogSeen(entries);
+        overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
+        document.getElementById('clOk').onclick = function() { overlay.remove(); };
+        document.getElementById('clAll').onclick = function() { overlay.remove(); navigateTo('changelog'); };
+        document.getElementById('clOk').focus();
     }
 
     // Coverage is measured per repository, so it only means something inside one
@@ -10310,6 +10366,7 @@ EOF</code></pre>
     refreshData();
     _hydrateNotificationsFromActivity();
     checkDashboardMode();
+    _announceChangelog();
     // Smart auto-refresh: faster when phases are running, exponential backoff on errors
     var _refreshInFlight = false;
     var _refreshIntervalIdle = 45000;   // base: 45s when idle

@@ -2,6 +2,7 @@
 .claude
 outputs/
 *.md
+!CHANGELOG.md
 coverage-push-*
 qf-*.html
 SESSION-*
