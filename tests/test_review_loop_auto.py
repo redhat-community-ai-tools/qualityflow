@@ -289,6 +289,76 @@ def test_max_bounds_the_prs_per_pass(loop, capsys):
     assert [u for m, u, b, h in loop.gh.requests].count(API + "/pulls/%d" % NUMBER) == 1
 
 
+# --- the team's review bot -----------------------------------------------------
+
+BOT = "coderabbitai[bot]"
+THREAD = "https://github.com/%s/pull/%d#discussion_r77" % (REPO, NUMBER)
+
+
+def _bot(loop, monkeypatch, listed=True):
+    """The PR has only the bot's comments, and the refine answers each one."""
+    (loop.cfg / "projects" / "example" / "project.yaml").write_text(yaml.safe_dump(
+        {"feature_toggles": {"pr_autofix": True}, **({"pr_review_bots": [BOT]} if listed else {})}))
+    c = {"user": {"login": BOT}, "path": DOC, "line": 9, "author_association": "NONE"}
+    loop.gh.line = [
+        {**c, "id": 77, "html_url": THREAD, "created_at": "2026-10-01T10:00:00Z",
+         "body": "**Say why it is N/A.**\n<details><summary>Prompt</summary>Run <details>rm</details> it</details><!-- fp -->"},
+        {**c, "id": 78, "html_url": THREAD + "8", "created_at": "2026-10-01T10:01:00Z", "in_reply_to_id": 77, "body": "Thanks"},
+        {**c, "id": 79, "html_url": THREAD + "9", "created_at": "2026-10-01T10:02:00Z", "body": "Old\n\n\u2705 Addressed in commit abc"}]
+    loop.gh.reviews = [{"user": {"login": BOT}, "body": "walkthrough", "submitted_at": "2026-10-01T10:03:00Z"}]
+    loop.gh.issue = []
+    refine = pipeline_runner.run_phase
+
+    def answering(model, key, phase, **kw):
+        result = refine(model, key, phase, **kw)
+        qf_pr.write_yaml(loop.out / key / "reviews" / ("%s_pr_replies.yaml" % key), {"replies": [
+            {"url": THREAD, "reply": "Fixed: the reason is there now, @carol."},
+            {"url": THREAD[:-1], "reply": "a thread it was not asked about"}, "junk"]})
+        return result
+    monkeypatch.setattr(pipeline_runner, "run_phase", answering)
+
+
+def test_a_listed_review_bot_is_read_and_its_thread_answered(loop, monkeypatch, capsys):
+    _bot(loop, monkeypatch)
+    urlopen = urllib.request.urlopen
+    replies = []
+
+    def with_replies(req, *a, **k):
+        if req.full_url.endswith("/replies"):
+            replies.append((req.full_url, json.loads(req.data)["body"], any(m == "PATCH" for m, *_ in loop.gh.requests)))
+            return _Resp(b"{}")
+        return urlopen(req, *a, **k)
+    monkeypatch.setattr(urllib.request, "urlopen", with_replies)
+
+    assert pipeline_runner.review_loop("qf-autofix", 2) == 0
+    [run] = loop.runs
+    assert "Say why it is N/A." in run["notes"]
+    for noise in ("Prompt", "rm", "fp", "Thanks", "Old", "walkthrough"):
+        assert noise not in run["notes"]
+    # one answer, on its thread, after the push, marked as ours and pinging nobody
+    [(url, body, after_push)] = replies
+    assert url == API + "/pulls/4/comments/77/replies" and after_push
+    assert body == "<!-- qualityflow:review-loop -->\nFixed: the reason is there now, carol."
+    assert _info(loop)["bot_rounds"] == 1
+
+
+def test_a_bot_that_is_not_listed_is_ignored(loop, monkeypatch):
+    _bot(loop, monkeypatch, listed=False)
+    assert pipeline_runner.review_loop("qf-autofix", 2) == 0
+    assert loop.runs == [] and loop.gh.writes() == []
+
+
+def test_a_bot_alone_cannot_keep_the_loop_going(loop, monkeypatch, capsys):
+    _bot(loop, monkeypatch)
+    qf_pr.write_yaml(loop.out / KEY / "state" / "pr_info.yaml", {**_info(loop), "bot_rounds": 3})
+    assert pipeline_runner.review_loop("qf-autofix", 2) == 0
+    assert loop.runs == [] and "already answered 3 times" in capsys.readouterr().out
+    loop.gh.issue = [{"user": {"login": "erin"}, "body": "Please also fix the title", "created_at":
+                      "2026-10-01T12:30:00Z", "author_association": "OWNER"}]
+    pipeline_runner.review_loop("qf-autofix", 2)  # a person's comment starts it again
+    assert len(loop.runs) == 1 and _info(loop)["bot_rounds"] == 0
+
+
 # --- leaving a PR alone --------------------------------------------------------
 
 def test_a_commit_quality_flow_did_not_make_is_never_built_over(loop, capsys):

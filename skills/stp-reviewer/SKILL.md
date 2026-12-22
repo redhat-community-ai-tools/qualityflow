@@ -70,6 +70,10 @@ When `project_context.repo_rules` is available:
   obligation it states that the STP neither covers nor records as a signed-off
   limitation is MAJOR, unless the guide itself ranks it. Name the file and the rule in
   the finding.
+- `{config_dir}/review_lessons.md`, when it exists, holds what reviewers of this team's earlier STPs kept asking for.
+  Apply each lesson as a check: an STP that repeats what the lesson describes is MINOR,
+  or MAJOR when the lesson says so. Name the lesson. The team's own files win where the
+  two disagree.
 - **`review_persona_<name>` entries, and entries marked `applies_to: [personas]`** are
   the team's reviewer personas and the files they share. They belong to the persona
   passes (see Reviewer Personas below): do not apply them in the dimensions.

@@ -230,14 +230,29 @@ def is_bot(login: str) -> bool:
     return not login or login.endswith("[bot]")
 
 
+def bot_finding(body: str) -> str:
+    """What a review bot's line comment asks for: its text without the
+    collapsed <details> blocks (analysis logs, prompts for other agents,
+    suggested patches), hidden markers and icons. "" when the bot already
+    marked it addressed."""
+    if "Addressed in commit" in body:
+        return ""
+    body, n = re.sub(r"<!--.*?-->", "", body, flags=re.S), 1
+    while n:
+        body, n = re.subn(r"<details>(?:(?!<details>).)*?</details>", "", body, flags=re.S)
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r"</?(?:picture|source|img|sub|i)\b[^>]*>", "", body)).strip()
+
+
 def new_review_comments(get, repo: str, number: int, since: str = "",
-                        associations=None) -> list[tuple[str, str, str]]:
+                        associations=None, bots=()) -> list[tuple[str, str, str]]:
     """The review comments people left on PR `number` of `repo` after `since`
     (a GitHub timestamp; "" for all), oldest first, as (created_at, login,
     note text): line comments, reviews and conversation comments. Bots and
     QualityFlow's own comments are skipped, and so is anyone whose
-    author_association is not in `associations`, when given. `get(url)`
-    returns parsed JSON.
+    author_association is not in `associations`, when given. A login in
+    `bots` (the team's review bots) is the exception: its line comments that
+    open a thread are taken, reduced to the finding. `get(url)` returns
+    parsed JSON.
 
     ponytail: the first 100 of each kind; page through them if a PR ever
     collects more than that."""
@@ -250,13 +265,36 @@ def new_review_comments(get, repo: str, number: int, since: str = "",
             login = (c.get("user") or {}).get("login") or ""
             text = (c.get("body") or "").strip()
             when = c.get("created_at") or c.get("submitted_at") or ""
-            if is_bot(login) or not text or when <= since or MARKER in text:
+            review_bot = login in bots and kind == "line" and not c.get("in_reply_to_id")
+            if review_bot:
+                text = bot_finding(text)
+            if (is_bot(login) and not review_bot) or not text or when <= since or MARKER in text:
                 continue
-            if associations is not None and c.get("author_association") not in associations:
+            if not review_bot and associations is not None and c.get("author_association") not in associations:
                 continue
             where = f" on {c['path']}:{c.get('line') or c.get('original_line') or ''}" if kind == "line" and c.get("path") else ""
             found.append((when, login, f"{text}\n(from the PR{where}: {c.get('html_url', '')})"))
     return sorted(found)
+
+
+def repo_review_comments(get, repo: str, since: str, bots=()) -> list[dict]:
+    """Every line comment people and the review `bots` left on `repo`'s pull
+    requests since `since` (a date), oldest first: what /learn-from-reviews
+    reads. Replies are kept: they say which findings people agreed with."""
+    out, page = [], 1
+    while True:
+        items = get(f"{API}/repos/{repo}/pulls/comments?since={urllib.parse.quote(since)}"
+                    f"&sort=created&direction=asc&per_page=100&page={page}") or []
+        for c in items:
+            login = (c.get("user") or {}).get("login") or ""
+            body = c.get("body") or ""
+            text = bot_finding(body) if login in bots and not c.get("in_reply_to_id") else body.strip()
+            if text and MARKER not in body and (login in bots or not is_bot(login)):
+                out.append({"url": c.get("html_url"), "who": login, "path": c.get("path"),
+                            "reply_to": c.get("in_reply_to_id"), "id": c.get("id"), "text": text})
+        if len(items) < 100:
+            return out
+        page += 1
 
 
 class EditedOnPR(Exception):

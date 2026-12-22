@@ -180,6 +180,19 @@ scenario_tiers:
     marker: "tier3"
 ```
 
+**pr_review_bots** (optional) -- GitHub logins of the review bots on your
+design-docs repo. Without it, bot comments are ignored everywhere. With it, the
+PR review loop and the dashboard's Pull PR comments also take the bot's line
+comments as reviewer notes, and the loop answers each of its threads: fixed,
+kept for the STD, or not changed and why. The bot's own reviews are not
+triggered and its API is not used, so its plan's limits do not matter here. A
+push makes most bots review again, so its findings alone are answered at most 3
+times per PR; a person's comment starts the count over.
+
+```yaml
+pr_review_bots: ["coderabbitai[bot]"]
+```
+
 **stub_marks** (optional) -- pytest marks every Python STD stub carries as a
 real decorator, for a tests repo that marks its not-yet-automated (docstring-only)
 tests, e.g. `@pytest.mark.manual`. The tests repo must register each mark (a stub
@@ -479,7 +492,7 @@ change only what `_schema.yaml` `config_layers` lists:
   `stp_document`, `scope_boundaries`, `scenario_tiers`, `stub_marks`,
   `sig_mappings`, `decorator_mappings`, and (a repo-root layer only)
   `nested_layers`; `display_name`, `review_sla`,
-  `model_policy`, `stakeholders`, `review_personas` and anything else are errors. In the other
+  `model_policy`, `stakeholders`, `review_personas`, `pr_review_bots` and anything else are errors. In the other
   files a top-level key must be in the file's `_schema.yaml` spec or already in
   the central file; a toggle must exist in `_defaults.yaml` or the central
   `project.yaml`. A typo fails the run, naming the file and layer.
@@ -809,7 +822,7 @@ can override them too, except that it can only turn `pii_sanitization`,
 | `pii_sanitization` | `true` | `true`: Run pii-sanitizer in document-formatter. `false`: Skip PII sanitization |
 | `repo_files_fetch` | `true` | `true`: project-resolver fetches the `repo_files` declared in `repositories.yaml` into `repo_rules`. `false`: Skip that step — `repo_rules` stays empty: the STP generator writes to QualityFlow's default wording rules instead of the team's own, and the STP/STD reviewers fall back to generic default rules (lower review confidence) |
 | `polarion_lint` | `false` | `true`: Every Python stub's `def test_*` line ends with `# noqa: PID001`, and the STD review checks it (`validate_std.py --polarion-lint`). For a tests repo that runs the RedHatQE flake8 PolarionIds plugin (`enable-extensions = PID` in `.flake8`), which reports PID001 on any test without `@pytest.mark.polarion("PROJ-<n>")`, `__test__ = False` stubs included. `false`: No noqa |
-| `pr_autofix` | `false` | `true`: `uv run pipeline_runner.py review-loop` may act on this team's QualityFlow PRs, but only on a PR a person labelled `qf-autofix`: it queues the review comments its owner, members and collaborators left since the last pull as reviewer notes, runs `/refine-stp --address-findings`, commits the changed documents on the same PR branch (never a force push) and posts one summary comment. `false`: The loop skips the team's PRs; comments are handled by hand (Pull PR comments + Request changes on the dashboard, or `/fix-pr`) |
+| `pr_autofix` | `false` | `true`: `uv run pipeline_runner.py review-loop` may act on this team's QualityFlow PRs, but only on a PR a person labelled `qf-autofix`: it queues the review comments its owner, members and collaborators left since the last pull as reviewer notes (a review bot's too, when `project.yaml` lists it under `pr_review_bots`), runs `/refine-stp --address-findings`, commits the changed documents on the same PR branch (never a force push) and posts one summary comment. `false`: The loop skips the team's PRs; comments are handled by hand (Pull PR comments + Request changes on the dashboard, or `/fix-pr`) |
 
 ## Auto vs Tier Mode
 

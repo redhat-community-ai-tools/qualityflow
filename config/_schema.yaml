@@ -49,6 +49,7 @@ validation:
       - scenario_tiers          # auto mode: classify scenarios by tier instead of by test type (list of {tier, description, marker?})
       - stub_marks              # pytest marks every Python STD stub carries as a decorator, e.g. [manual]
       - review_personas         # {stp: [names], std: [names]} (or lists of lists: stages): one more review pass per name, each a repo_files entry review_persona_<name>; central only
+      - pr_review_bots          # review bots whose findings the PR review loop answers: GitHub logins, e.g. ["coderabbitai[bot]"]; central only
       - stakeholders            # STP Section IV: {default_reviewers: [], default_approvers: []}, each {name, github?, role?}
 
   repositories_yaml:

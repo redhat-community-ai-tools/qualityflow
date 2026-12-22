@@ -72,6 +72,7 @@ import yaml
 from fastapi import FastAPI, HTTPException, Header, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
+from config.model_policy import review_bots
 import qf_pr  # the PR helpers ui.py shares with pipeline_runner.py review-loop
 import run_agent  # at import, not at first run: it reads its token before the server seals its secrets
 
@@ -8301,7 +8302,8 @@ async def pull_pr_comments(jira_id: str, request: Request, x_api_key: str = Head
     repo, number = _pr_target(jira_id)
     token = str(body.get("github_token") or "").strip()
     since = (_read_pr_info(jira_id) or {}).get("comments_pulled_at") or ""
-    found = qf_pr.new_review_comments(lambda url: _github_api_get(url, token), repo, number, since)
+    found = qf_pr.new_review_comments(lambda url: _github_api_get(url, token), repo, number, since,
+                                      bots=review_bots(ROOT, jira_id))
     for _, login, text in found:
         _append_pending_note(jira_id, "stp", f"@{login}", text)
     info = _read_pr_info(jira_id) or {}

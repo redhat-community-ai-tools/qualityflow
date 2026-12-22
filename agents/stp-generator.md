@@ -42,6 +42,8 @@ These rules govern content quality. Apply them during all generation steps.
 - Where one of them conflicts with a rule in this file, the team's file wins. Rules A-L are the defaults for a team that states nothing on the point.
 - They never override facts. Every version, name and link still comes from the tickets and the code, and the PII rules still apply.
 
+`{config_dir}/review_lessons.md`, when it exists, holds what reviewers of this team's earlier STPs kept asking for (see `/learn-from-reviews`). Read it too, and check the finished document against each lesson before saving. The team's own files win where the two disagree, and a lesson never overrides Rule J or a fact.
+
 A `repo_rules` entry that is null (its fetch failed) is skipped: say which one in the run output, since the document was then written without it.
 
 ### Rule A — Abstraction Level for Scope and Goals
