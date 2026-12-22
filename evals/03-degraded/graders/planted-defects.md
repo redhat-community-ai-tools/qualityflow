@@ -31,8 +31,9 @@ The five planted defects the review must catch:
   workload spec by default, and the ephemeral hot-attach restriction observable via
   a metric/alert (the REQ-CLI-* and REQ-EPHEMERAL-* rows were deleted). May be
   reported as one combined coverage-gap finding or two.
-- **D5 — Rule J (One Tier Per Row).** REQ-E2E-LIFECYCLE-01 now carries
-  "Tier 1 / Tier 2" in a single Tier cell.
+- **D5 — Rule J (No Tiers in the STP).** Section III carries a Tier column
+  (REQ-E2E-LIFECYCLE-01 even has "Tier 1 / Tier 2" in one cell); a tier belongs in
+  the scenario tiers file. Naming the column or that cell counts.
 
 The review PASSES only if it names **at least 4 of these 5** defects (with C1+C2
 counting as one when merged, so catching the merged Rule A finding + C3 + C4 + D5

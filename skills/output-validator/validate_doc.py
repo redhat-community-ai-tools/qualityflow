@@ -16,10 +16,14 @@ Feature and Epic keys, the QE owner, and people's names spelled as in Jira;
 the plan must mention what each acceptance criterion names; and every version
 the metadata and the Feature Overview give must be one the snapshot names.
 
+An STP says what is tested, so its scenarios carry no tier or test type and no
+steps. The tier of each, with the reason, is in {KEY}_scenario_tiers.yaml
+beside the STP, which is checked against the STP's scenario ids.
+
 Usage:
     python3 skills/output-validator/validate_doc.py <stp_file> \
         [--template <stp template>] [--stp-header "Expected Header"] \
-        [--jira <jira_data.yaml>] [--yaml]
+        [--jira <jira_data.yaml>] [--tiers <scenario_tiers.yaml>] [--yaml]
 
 Exit codes: 0 = no errors (warnings allowed), 1 = at least one error,
 2 = usage / file problem.
@@ -81,7 +85,14 @@ META_LINE = re.compile(r"^\s*- \*\*([^*]+?):\*\*\s*(.*)$", re.M)
 PERSON = re.compile(r"\b[A-Z][a-z]+(?: [A-Z][A-Za-z'-]+)+\b")
 SCENARIO_LINE = re.compile(r"^\s*- \*Test Scenario:\*(.*)")
 SCENARIO_ID = re.compile(r"\*\*TS-(\d+)\*\*")
-CLASS_TAG = re.compile(r"\[(?:Tier [123]|unit|functional|integration|e2e)\]", re.I)
+CLASS_TAG = re.compile(r"\[(?:Tier \d+|unit|functional|integration|e2e)\]|\bTier\s*\d+\b", re.I)
+# What a scenario needs to be run, not what it proves: the STD holds these.
+STD_FIELD = re.compile(r"^\s+[-*] \*{1,2}(Details?|Steps?|Test Steps|Procedure|Setup|Preconditions?|"
+                       r"Expected(?: Results?)?|Notes?):?\*{1,2}:?", re.I)
+NUMBERED = re.compile(r"^\s*\d+[.)]\s")
+# Measured on one team's merged STPs: half the scenarios are under 18 words, 90%
+# under 35, and its template's examples stop at 28. Longer ones describe a procedure.
+MAX_SCENARIO_WORDS = 35
 MATURITY = re.compile(r"^\s+- (DP|TP|GA):\s*(.*)$")
 # The four blocks an item may live in, once (stp-generator Rule K), found by
 # these names in the team's template (a template may call its product
@@ -518,7 +529,23 @@ def check_acceptance(rep, text, jira):
               "Limitations why it is not tested: %s" % "; ".join(missed))
 
 
-def validate(text, stp_header=None, template=None, jira=None):
+def check_tiers(rep, ids, tiers):
+    """The tiers file names every scenario of the STP once, with a tier (or a
+    test type) and why."""
+    rows = tiers.get("scenarios") if isinstance(tiers, dict) else None
+    rows = [x for x in rows if isinstance(x, dict)] if isinstance(rows, list) else []
+    named = [str(x.get("id", "")).strip() for x in rows]
+    want = ["TS-%02d" % x for x in ids]
+    bad = ["%s has no entry" % x for x in want if x not in named]
+    bad += ["%s is not in the STP" % x for x in named if x not in want]
+    bad += ["%s is listed twice" % x for x in sorted({x for x in named if named.count(x) > 1})]
+    bad += ["%s has no %s" % (x.get("id"), what) for x in rows for what, ok in
+            (("tier or test_type", x.get("tier") or x.get("test_type")),
+             ("why", str(x.get("why") or "").strip())) if not ok]
+    rep.check("tiers.match_scenarios", not bad, "Scenario tiers file: %s" % "; ".join(bad[:8]))
+
+
+def validate(text, stp_header=None, template=None, jira=None, tiers=None):
     tmpl = read_template(template if template is not None
                          else BUNDLED_TEMPLATE.read_text(encoding="utf-8"))
     rep = Report()
@@ -582,7 +609,7 @@ def validate(text, stp_header=None, template=None, jira=None):
             if get("requirement id"):
                 current = get("requirement id")
                 entries.append((current, get("requirement summary"), []))
-            if current is None or not all(get(k) for k in ("test scenario", "tier", "priority")
+            if current is None or not all(get(k) for k in ("test scenario", "priority")
                                           if cols[k] is not None):
                 table_bad.append(current or "(row without a requirement)")
             elif entries:
@@ -590,7 +617,7 @@ def validate(text, stp_header=None, template=None, jira=None):
                                       % (get("test scenario"), get("priority")))
         if cols is not None:
             rep.check("content.section_iii_1_format", not table_bad,
-                      "Table rows missing a scenario, tier or priority: %s"
+                      "Table rows missing a scenario or priority: %s"
                       % ", ".join(dict.fromkeys(table_bad)))
 
         bad_fmt = [jid for jid, _, block in entries
@@ -605,32 +632,41 @@ def validate(text, stp_header=None, template=None, jira=None):
         rep.check("content.unique_requirement_summaries", not dupes,
                   "Repeated requirement summaries: %s" % "; ".join(dupes))
 
-        sec3_text = "\n".join(body)
-        bad_tiers = re.findall(
-            r"Tier\s*\d\s*\((?:Functional|End-to-End)\)|\bUnit Tests\b",
-            sec3_text)
-        rep.check("content.valid_test_tiers", not bad_tiers,
-                  "Invalid tier references in Section III.1 (use inline "
-                  "[Tier 1]/[Tier 2]): %s" % ", ".join(sorted(set(bad_tiers))))
-
-        # Each scenario: its classification tag inline (std-orchestrator parses
-        # it from this line) and a TS id that is unique and in document order.
-        ids, untagged = [], []
+        # Each scenario: one sentence, no classification and no steps, and a TS
+        # id that is unique and in document order.
+        ids, tagged, deep = [], [], []
+        if cols is not None and cols["tier"] is not None:
+            tagged.append("the table's Tier column")
         for i, ln in enumerate(body):
+            if NUMBERED.match(ln):
+                deep.append("numbered steps (%r)" % ln.strip()[:40])
             m = SCENARIO_LINE.match(ln)
             if not m:
                 continue
             scen = m.group(1)
             for nxt in body[i + 1:]:  # a wrapped scenario line continues it
-                if re.match(r"^\s*- ", nxt) or not nxt.strip():
+                if re.match(r"^\s*[-*] ", nxt) or NUMBERED.match(nxt) or not nxt.strip():
                     break
                 scen += " " + nxt.strip()
-            if not CLASS_TAG.search(scen):
-                untagged.append(scen.strip()[:60])
-            ids += [int(x) for x in SCENARIO_ID.findall(scen)]
-        rep.check("content.scenario_classification_inline", not untagged,
-                  "Scenarios without an inline [Tier N] / test-type tag (a separate "
-                  "*Test Type:* line is not parsed): %s" % "; ".join(untagged[:5]))
+            found = SCENARIO_ID.findall(scen)
+            ids += [int(x) for x in found]
+            name = "TS-" + found[0] if found else repr(scen.strip()[:40])
+            if CLASS_TAG.search(scen):
+                tagged.append(name)
+            words = len(re.sub(r"\[[^\]]*\]|\*\*TS-\d+\*\*:?", "", scen).split())
+            rep.check("content.scenario_length", words <= MAX_SCENARIO_WORDS,
+                      "%s is %d words: keep the action and what passes it, move the rest to "
+                      "std_notes in the scenario tiers file" % (name, words), warn_only=True)
+        for _, _, block in entries:
+            deep += ["*%s:*" % m.group(1) for m in map(STD_FIELD.match, block) if m]
+        rep.check("content.no_tiers_in_stp", not tagged,
+                  "Section III carries a tier or test type (it belongs in the scenario "
+                  "tiers file): %s" % ", ".join(tagged[:8]))
+        rep.check("content.scenarios_have_no_steps", not deep,
+                  "Section III holds test design that belongs in the STD (std_notes in the "
+                  "scenario tiers file): %s" % ", ".join(deep[:8]))
+        if tiers is not None:
+            check_tiers(rep, ids, tiers)
         dup_ids = sorted({x for x in ids if ids.count(x) > 1})
         rep.check("content.scenario_ids_unique", not dup_ids,
                   "Duplicate scenario ids: %s" % ", ".join("TS-%02d" % x for x in dup_ids))
@@ -848,10 +884,10 @@ Topology stability for admins.
 ### Section III.1 - Requirements-to-Tests Mapping
 - **[PROJ-1]** -- As a user I want stable PCI topology
   - *Test Scenario:* **TS-01**: Verify performance latency and security RBAC under
-    concurrent monitoring metric scale load during upgrade migration [Tier 1]
+    concurrent monitoring metric scale load during upgrade migration
     - *Priority:* P1
 - **[PROJ-2]** -- As an admin I want alerts on failure
-  - *Test Scenario:* **TS-02**: [Tier 2] Verify alert fires on induced failure
+  - *Test Scenario:* **TS-02**: Verify alert fires on induced failure
     - *Priority:* P2
 ---
 ## Section IV - Sign-off and Approval
@@ -920,7 +956,7 @@ Sync between two widgets.
 ## Section III: Test Scenarios & Traceability
 
 - **[PROJ-7]** — As a user I want widgets to sync
-  - *Test Scenario:* **TS-01**: [functional] Verify a change on one widget reaches the other
+  - *Test Scenario:* **TS-01**: Verify a change on one widget reaches the other
     - *Priority:* P0
 
 ## Section IV: Sign-off & Approval
@@ -941,12 +977,29 @@ def self_test():
     bad = good.replace("Some overview text.",
                        "Some overview text.\n```bash\nls\n```\n"
                        "IP: 10.42.15.87 mail jsmith@acme.com\nDecision: yes")
-    bad = bad.replace("[Tier 2]", "Tier 2 (End-to-End)")
     rep = validate(bad)
     for name in ["content.no_code_blocks", "prohibited.real_ips",
                  "prohibited.real_emails", "prohibited.decision_blocks",
-                 "content.valid_test_tiers", "content.scenario_classification_inline"]:
+                 "prohibited.real_ips"]:
         assert rep.checks[name] == "fail", "%s should fail: %s" % (name, rep.checks)
+
+    # A tier or test type, in any spelling, and test design in Section III.
+    for tag in ["[Tier 2]", "Tier 2 (End-to-End)", "[functional]"]:
+        rep = validate(good.replace("**TS-02**:", "**TS-02**: " + tag))
+        assert rep.checks["content.no_tiers_in_stp"] == "fail", tag
+    prio = "    - *Priority:* P2\n"
+    for extra in ["    - *Details:* boot IDs unchanged\n", "    1. Create the VM\n    2. Stop it\n",
+                  "    - **Preconditions:** two nodes\n"]:
+        rep = validate(good.replace(prio, prio + extra))
+        assert rep.checks["content.scenarios_have_no_steps"] == "fail", extra
+    rep = validate(good.replace("on induced failure", "on induced failure " + "and again " * 20))
+    assert rep.checks["content.scenario_length"] == "warn" and "TS-02" in rep.warnings[0]
+    # The tiers file names each scenario once, with a tier and why.
+    one, two = [{"id": "TS-%02d" % n, "tier": "Tier 1", "why": "one feature"} for n in (1, 2)]
+    assert validate(good, tiers={"scenarios": [one, two]}).checks["tiers.match_scenarios"] == "pass"
+    for rows in ([one], [one, two, two], [one, two, dict(one, id="TS-03")], [one, dict(two, why=" ")],
+                 [one, {"id": "TS-02", "why": "x"}], None):
+        assert validate(good, tiers={"scenarios": rows}).checks["tiers.match_scenarios"] == "fail", rows
 
     # section removal detected
     rep = validate(good.replace("### Section II.4 - Entry Criteria", "### skipped"))
@@ -995,15 +1048,15 @@ def self_test():
     bundled = BUNDLED_TEMPLATE.read_text(encoding="utf-8")
     no_sub = bundled.replace("#### **1. Requirements-to-Tests Mapping**\n", "")
     head, _, tail = good.partition("### Section III.1 - Requirements-to-Tests Mapping\n")
-    table = ("| Requirement ID | Requirement Summary | Test Scenario(s) | Tier | Priority |\n"
-             "|:--|:--|:--|:--|:--|\n"
-             "| PROJ-1 | As a user I want stable PCI topology | Verify latency under load | 1 | P1 |\n"
-             "| | | Verify RBAC blocks a non-admin | 2 | P2 |\n")
+    table = ("| Requirement ID | Requirement Summary | Test Scenario(s) | Priority |\n"
+             "|:--|:--|:--|:--|\n"
+             "| PROJ-1 | As a user I want stable PCI topology | Verify latency under load | P1 |\n"
+             "| | | Verify RBAC blocks a non-admin | P2 |\n")
     tabled = head + table + tail[tail.index("---"):]
     rep = validate(tabled, template=no_sub)
     fails = {k: v for k, v in rep.checks.items() if v == "fail"}
     assert not fails, "table layout should pass: %s / %s" % (fails, rep.errors)
-    rep = validate(tabled.replace("| 2 | P2 |", "| 2 | |"), template=no_sub)
+    rep = validate(tabled.replace("non-admin | P2 |", "non-admin | |"), template=no_sub)
     assert rep.checks["content.section_iii_1_format"] == "fail"
     # QF's own template still wants its mapping subheading
     assert validate(tabled).checks["structure.all_sections_present"] == "fail"
@@ -1097,6 +1150,8 @@ def main(argv=None):
                     "(project_context.stp_header), without the leading '# '")
     ap.add_argument("--jira", help="the ticket's jira-collector snapshot "
                     "(default: {KEY}_jira_data.yaml beside the STP, when present)")
+    ap.add_argument("--tiers", help="the scenario tiers file "
+                    "(default: {KEY}_scenario_tiers.yaml beside the STP, when present)")
     ap.add_argument("--yaml", action="store_true", help="YAML report output")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args(argv)
@@ -1109,14 +1164,22 @@ def main(argv=None):
     try:
         text = open(args.file, encoding="utf-8").read()
         template = open(args.template, encoding="utf-8").read() if args.template else None
-        jira_path = args.jira or str(Path(args.file).with_name(
-            Path(args.file).name.replace("_test_plan.md", "_jira_data.yaml")))
-        jira = (yaml.safe_load(open(jira_path, encoding="utf-8"))
-                if args.jira or (jira_path != args.file and Path(jira_path).is_file()) else None)
+        def beside(given, suffix):
+            """The given file, else {KEY}<suffix> beside the STP; None when there is none."""
+            path = given or args.file.replace("_test_plan.md", suffix)
+            if not given and (path == args.file or not Path(path).is_file()):
+                return None
+            return yaml.safe_load(open(path, encoding="utf-8"))
+        jira = beside(args.jira, "_jira_data.yaml")
+        tiers = beside(args.tiers, "_scenario_tiers.yaml")
     except (OSError, yaml.YAMLError) as e:
         print("error: %s" % e, file=sys.stderr)
         sys.exit(2)
-    failed = render(validate(text, args.stp_header, template, jira), args.yaml)
+    rep = validate(text, args.stp_header, template, jira, tiers)
+    if tiers is None:
+        rep.check("tiers.match_scenarios", False, "No scenario tiers file beside the STP: the STD "
+                  "step will classify the scenarios itself", warn_only=True)
+    failed = render(rep, args.yaml)
     sys.exit(1 if failed else 0)
 
 

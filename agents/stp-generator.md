@@ -140,9 +140,11 @@ Do not add risk entries duplicating Test Environment (II.3) content. "The test e
 
 QE kickoff happens during feature **design**, before implementation begins — not after PR merge: a meeting where Dev/Arch walks QE through design, architecture, and implementation details early enough to identify untestable aspects. The Developer Handoff/QE Kickoff row reflects this. If the PR is still open, Comments should note kickoff should be (or has been) scheduled — not "once PR is merged."
 
-### Rule J — One Tier Per Row in Section III
+### Rule J — No Tiers and No Test Design in the STP
 
-Each Section III row gets **exactly one** tier classification. A requirement with both Tier 1 and Tier 2 scenarios gets **separate rows** (BAD: "Tier 1 (Functional), Tier 2 (E2E)" in one row; GOOD: Row 1: Tier 1, Row 2: Tier 2).
+The STP says **what** is tested; how, and in which test suite, is the STD's. So Section III carries no `[Tier N]`, no test-type tag and no Tier column, even when the team's template or its examples show one. Every scenario is still classified: its tier and the reason go to the scenario tiers file (Step 6, Section III).
+
+The same line decides depth. A scenario is one sentence, the action and what passes it, about as long as the template's examples (over 35 words is a procedure). Steps, preconditions, exact fields and values, repetitions and `*Details:*` sub-items go to that scenario's `std_notes` in the tiers file, where the STD picks them up. This holds for detail a reviewer asks for later too: it is recorded, not lost, and the STP stays readable.
 
 ### Rule L — Coverage-Aware Deduplication
 
@@ -150,8 +152,8 @@ Do not generate scenarios for behaviors already covered by existing tests in the
 
 | Coverage Status | Action |
 |:----------------|:-------|
-| `EXISTING_COVERAGE` | Do NOT generate a scenario. Show it in Section III as one informational scenario line tagged after its tier/type tag: `*Test Scenario:* **TS-{NN}**: [Tier 1] [EXISTING_COVERAGE] Verify <behavior> — covered by existing test <test function name>` plus its `*Priority:*` line (std-orchestrator reads the tag; stub-generator then skips it). The test function name only, never its file path |
-| `PARTIAL_COVERAGE` | Generate scenario(s) ONLY for the uncovered gap, each tagged `[PARTIAL_COVERAGE]` right after its tier/type tag (`[Tier 1] [PARTIAL_COVERAGE] Verify ...`) — std-orchestrator parses the tag |
+| `EXISTING_COVERAGE` | Do NOT generate a scenario. Show it in Section III as one informational scenario line tagged after its id: `*Test Scenario:* **TS-{NN}**: [EXISTING_COVERAGE] Verify <behavior> — covered by existing test <test function name>` plus its `*Priority:*` line (std-orchestrator reads the tag; stub-generator then skips it). The test function name only, never its file path |
+| `PARTIAL_COVERAGE` | Generate scenario(s) ONLY for the uncovered gap, each tagged `[PARTIAL_COVERAGE]` right after its id (`**TS-{NN}**: [PARTIAL_COVERAGE] Verify ...`) — std-orchestrator parses the tag |
 | `NEW` | Generate scenarios normally |
 
 **Matching is an LLM judgment call — semantic, not string matching.** E.g. requirement "Verify all paths reported present when all exist in repo" vs test `TestComparePathPresence_AllPresent` ("All paths present returns empty missing list") → `EXISTING_COVERAGE` (same behavior described differently). The matching procedure is Step 2.5.
@@ -281,13 +283,15 @@ For each validated requirement with `coverage_status: NEW` or `PARTIAL_COVERAGE`
 
 ### Step 4: Classify Test Types
 
+The result goes to the scenario tiers file, never into the STP (Rule J). Keep each scenario's `reasoning`: it is that file's `why`.
+
 Route on `project_context.feature_toggles.test_strategy`:
 
 **`test_strategy == "tier"`** (configured projects): invoke **tier-classifier** for each scenario (existing behavior, unchanged). It determines: **Unit Tests** (isolated components with mocks), **Tier 1 (Functional)** (single feature in real cluster), **Tier 2 (End-to-End)** (complete user workflows, multi-feature).
 
 **`test_strategy == "auto"`** (auto-detected projects, FullSend, etc.): invoke **test-strategy-resolver** once (not per-scenario), passing `project_context` and `changed_files` from `github_data`. It returns a `test_strategy` block (detected framework, package, imports, descriptive test type labels). Then classify each scenario with descriptive labels instead of tier numbers — `unit` (isolated functions with mocks), `functional` (single feature with real dependencies), `integration` (API contracts, component interaction), `e2e` (complete user workflows, multi-step) — using the same decision logic as tier-classifier's Decision Matrix. Attach the resolved `test_strategy` block to scenario metadata for downstream consumption by std-generator and code generators.
 
-**Auto mode with `project_context.scenario_tiers`**: the project's reviewers expect tiers, so the *label* is a tier while code generation stays auto. Still invoke test-strategy-resolver once for the `test_strategy` block, but classify each scenario with **tier-classifier**, passing `available_tiers = project_context.scenario_tiers` (and `repo_rules.testing_tiers` when fetched, as the full definitions). Section III then carries `[Tier 1]` / `[Tier 2]` / `[Tier 3]` instead of test types, and the scenario's metadata keeps the tier's `marker`, if any, for stub-generator and test-generator.
+**Auto mode with `project_context.scenario_tiers`**: the project's reviewers expect tiers, so the *label* is a tier while code generation stays auto. Still invoke test-strategy-resolver once for the `test_strategy` block, but classify each scenario with **tier-classifier**, passing `available_tiers = project_context.scenario_tiers` (and `repo_rules.testing_tiers` when fetched, as the full definitions). The scenario tiers file then carries `tier` instead of `test_type`, and the tier's `marker`, if any, for stub-generator and test-generator.
 
 **Fix-Scope Enrichment for Bug Tickets:** if `github_data.pr_details` is available AND the issue type is Bug, Customer Case, or Defect, pass to tier-classifier as `fix_scope`:
 
@@ -312,7 +316,7 @@ Invoke the **template-engine** skill with the template it resolves — `project_
 
 After generating all sections but before final assembly, perform these mandatory cross-reference checks. They are **generative** (fix-on-the-spot), not post-generation review flags.
 
-**5.5a — NFR-Scenario cross-reference.** Read NFR claims from I.1 sub-items and checked Test Strategy items from II.2. Each claimed/checked item requires scenarios in Section III: Security Testing → at least 1 security-focused scenario (injection, RBAC, auth, input validation); Performance Testing → at least 1 performance-measurable scenario; Scale Testing → at least 1 scale-boundary scenario; Monitoring → at least 1 monitoring/alerting/observability scenario; Upgrade Testing → at least 1 upgrade-path scenario; Compatibility Testing → at least 1 cross-version or cross-platform scenario. If a checked item has NO corresponding scenario: invoke **scenario-builder** to generate one, add it to Section III with appropriate tier and priority, and tag it `nfr_source` in metadata. Fix immediately — do not leave as a review finding.
+**5.5a — NFR-Scenario cross-reference.** Read NFR claims from I.1 sub-items and checked Test Strategy items from II.2. Each claimed/checked item requires scenarios in Section III: Security Testing → at least 1 security-focused scenario (injection, RBAC, auth, input validation); Performance Testing → at least 1 performance-measurable scenario; Scale Testing → at least 1 scale-boundary scenario; Monitoring → at least 1 monitoring/alerting/observability scenario; Upgrade Testing → at least 1 upgrade-path scenario; Compatibility Testing → at least 1 cross-version or cross-platform scenario. If a checked item has NO corresponding scenario: invoke **scenario-builder** to generate one, add it to Section III with its priority and to the scenario tiers file, and tag it `nfr_source` in metadata. Fix immediately — do not leave as a review finding.
 
 **5.5b — Strategy-scenario bidirectional check.** Each Section III scenario's testing type must align with at least one checked II.2 strategy item (security scenarios require Security Testing checked; performance → Performance Testing; upgrade → Upgrade Testing). If a scenario exists but its strategy item is unchecked: check the item and add sub-item text explaining why it applies.
 
@@ -361,9 +365,20 @@ Generate each STP section, applying Domain Judgment Rules A-L throughout. The se
 
 **Section III: Test Scenarios & Traceability** — Requirements-to-Tests Mapping in bullet-based format:
 
-- Format: `- **[Jira-123]** — As a user, I want to...`; under it one line per scenario, `  - *Test Scenario:* **TS-{NN}**: [Tier 1] Verify ...` (one sentence with its observable pass criterion, user-facing per Rule A; the tag is `[Tier N]` in tier mode or the test type — `[functional]`, `[integration]`, `[e2e]`, `[unit]` — in auto mode, inline, never a separate `*Test Type:*` line; a coverage tag per Rule L follows it), followed by `    - *Priority:* P0` (with its goal's phase tag, `P0 [TP]`, when the template defines one)
+- Format: `- **[Jira-123]** — As a user, I want to...`; under it one line per scenario, `  - *Test Scenario:* **TS-{NN}**: Verify ...` (one sentence with its observable pass criterion, user-facing per Rule A; no tier or test type, per Rule J; a coverage tag per Rule L comes right after the id), followed by `    - *Priority:* P0` (with its goal's phase tag, `P0 [TP]`, when the template defines one)
 - Requirement ID: Jira issue key (never invented IDs); Requirement Summary: specific, unique per item, user-story format
-- Tier: exactly one per scenario (Rule J), written inline as `[Tier 1]`, `[Tier 2]` or `[Tier 3]` — never `Tier 1 (Functional)` (output-validator rejects it). Tier 1: single feature, isolated; Tier 2: end-to-end user workflows, upgrade paths; Tier 3: extended validation with higher execution cost (per `repo_rules.testing_tiers` when fetched). Auto mode uses the test-type tag instead.
+- **Scenario tiers file** — write Step 4's classification, with the Write tool, to `outputs/{JIRA_ID}/stp/{JIRA_ID}_scenario_tiers.yaml`, one entry per `TS-{NN}` in the STP, in the same order:
+  ```yaml
+  jira_id: PROJ-123
+  scenarios:
+    - id: TS-01
+      tier: "Tier 2"              # exactly one; auto mode without scenario_tiers writes test_type: functional instead
+      marker: tier3               # only when the tier defines one
+      why: Follows the disk from attach through a restart to a restore, so several features must work together.
+      std_notes:                  # optional: test design the STP must not carry (Rule J)
+        - Compare the checksum before and after the restore.
+  ```
+  `why` is one or two plain sentences a reviewer can disagree with: what in **this** scenario decides the tier (one feature or several, a full user workflow, an upgrade, special hardware, long run time), per `repo_rules.testing_tiers` when fetched. "It is an end-to-end test" repeats the tier and explains nothing. When a neighbouring tier was close, say why not that one. Adding, merging, removing or renumbering a scenario updates this file in the same edit; output-validator fails ids that do not match.
 - Filter out prerequisites-as-scenarios (Rule C)
 - **No duplicate outcomes:** before writing Section III, apply scenario-builder "Goals and scenarios are not duplicated" across the whole section, then number `TS-{NN}` sequentially in document order.
 - **Critical:** ALL test scenarios MUST come from regression analysis — never from Jira comments or PR descriptions
@@ -403,7 +418,7 @@ After generating II.1 Testing Goals and Section III, verify every Testing Goal i
 
 1. Parse the prioritized Testing Goals list from II.1 (each goal is a user-observable validation objective)
 2. For each goal, identify at least one Section III scenario validating it — semantic matching; the scenario's requirement summary or description should directly address the goal
-3. Goal with no scenario: if its capability is in Scope, generate a new Section III scenario (scenario-builder format + tier classification); if it addresses an Out of Scope or Known Limitation item, remove the goal (a goal for something we will not test is contradictory)
+3. Goal with no scenario: if its capability is in Scope, generate a new Section III scenario (scenario-builder format, plus its tiers-file entry); if it addresses an Out of Scope or Known Limitation item, remove the goal (a goal for something we will not test is contradictory)
 4. A significant cluster of scenarios (3+) with no corresponding goal: consider adding a goal summarizing their validation objective. Not every scenario needs a 1:1 goal, but major test areas should be reflected in the goals.
 
 ## Output Format
@@ -445,4 +460,5 @@ requirements_coverage:
 
 test_strategy_used: "tier" | "auto"
 stakeholders_file: outputs/{JIRA_ID}/stp/{JIRA_ID}_stakeholders.yaml
+scenario_tiers_file: outputs/{JIRA_ID}/stp/{JIRA_ID}_scenario_tiers.yaml
 ```

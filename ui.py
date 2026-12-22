@@ -2387,6 +2387,8 @@ _ARTIFACT_KINDS: dict[str, tuple[str, str]] = {
     # regression-analyzer's YAML: the LSP evidence (callers, file:line) that
     # the STP may not quote. Shown so a reviewer can check what was traced.
     "regression_analysis": ("stp", "{id}_regression_analysis.yaml"),
+    # The tier of each STP scenario and why: the STP itself names none.
+    "scenario_tiers": ("stp", "{id}_scenario_tiers.yaml"),
 }
 
 
@@ -5161,6 +5163,7 @@ def _list_artifacts(jira_id: str) -> list[dict]:
         ("stp", f"{jira_id}/stp/{jira_id}_test_plan.md", "STP"),
         ("stp_review", f"{jira_id}/reviews/{jira_id}_stp_review.md", "STP Review"),
         ("regression_analysis", f"{jira_id}/stp/{jira_id}_regression_analysis.yaml", "Regression Analysis"),
+        ("scenario_tiers", f"{jira_id}/stp/{jira_id}_scenario_tiers.yaml", "Scenario Tiers (and why)"),
         ("std", f"{jira_id}/std/{jira_id}_test_description.yaml", "STD"),
         ("std_review", f"{jira_id}/reviews/{jira_id}_std_review.md", "STD Review"),
         ("stp_refinement_log", f"{jira_id}/reviews/{jira_id}_stp_refinement_log.md", "STP Refinement Log"),
@@ -5206,6 +5209,32 @@ def _list_artifacts(jira_id: str) -> list[dict]:
     return artifacts
 
 
+def _scenario_tiers(jira_id: str) -> dict[str, dict]:
+    """{"TS-01": its entry} from the ticket's scenario tiers file; {} without one."""
+    rows = _read_yaml(_artifact_path(jira_id, "scenario_tiers")).get("scenarios")
+    return {str(r.get("id")): r for r in rows if isinstance(r, dict)} if isinstance(rows, list) else {}
+
+
+def _scenario_tiers_md(jira_id: str) -> str | None:
+    """The tiers file as a table a reviewer reads, each scenario in the STP's
+    own words. None when the file has no entries (the raw YAML is shown)."""
+    rows = _scenario_tiers(jira_id)
+    if not rows:
+        return None
+    stp = _artifact_path(jira_id, "stp")
+    titles = _parse_stp_requirements(stp.read_text(errors="replace"), jira_id)[1] if stp.exists() else {}
+
+    def cell(v):
+        return " ".join(str(v or "").replace("|", "\\|").split())
+    out = ["| Scenario | Tier | Why | Kept for the STD |", "|---|---|---|---|"]
+    for sid, r in rows.items():
+        notes = r.get("std_notes")
+        notes = notes if isinstance(notes, list) else [notes] if notes else []
+        out.append(f"| **{cell(sid)}** {cell(titles.get(sid, {}).get('title'))} | {cell(r.get('tier') or r.get('test_type'))} "
+                   f"| {cell(r.get('why'))} | {cell('; '.join(str(n) for n in notes))} |")
+    return "\n".join(out)
+
+
 @app.get("/api/artifacts/{jira_id}/{artifact_type}")
 def get_artifact(jira_id: str, artifact_type: str):
     """Read and return a specific artifact with rendered HTML for markdown."""
@@ -5247,7 +5276,7 @@ def get_artifact(jira_id: str, artifact_type: str):
 
     data = path.read_bytes()
     raw = data.decode()
-    is_md = path.suffix == ".md"
+    md = raw if path.suffix == ".md" else _scenario_tiers_md(jira_id) if artifact_type == "scenario_tiers" else None
     fmt_map = {".md": "markdown", ".yaml": "yaml", ".yml": "yaml", ".go": "go", ".py": "python"}
     return {
         "type": artifact_type,
@@ -5256,7 +5285,7 @@ def get_artifact(jira_id: str, artifact_type: str):
         # ponytail: bleach.clean(strip=True) is the sanitizer here — the
         # allowlist above is the trust boundary between Jira-derived markdown
         # and the innerHTML sink in the browser. Do not widen it casually.
-        "html": _md_to_html(raw) if is_md else None,
+        "html": _md_to_html(md) if md else None,
         "format": fmt_map.get(path.suffix, "text"),
         # Edit's base_sha, and whether "What changed" has anything to diff against.
         "sha": hashlib.sha256(data).hexdigest()[:16],
@@ -8357,7 +8386,7 @@ def _stp_feature(text: str) -> str:
 _STP_META_RE = re.compile(r"^-[ \t]*\*\*([^*]+?):\*\*[ \t]*(\S.*)?$", re.M)   # "- **Enhancement(s):** <links>"
 _STP_PHASE_RE = re.compile(r"^[ \t]+-[ \t]*([A-Za-z][A-Za-z ]*?):[ \t]*(\S.*)$")  # "  - GA: 5.0", under Feature Maturity
 _STP_GOAL_RE = re.compile(r"^[ \t]*-[ \t]*\**\[(P\d)\]", re.M)                # "- **[P0]** a testing goal"
-_STP_SCENARIO_RE = re.compile(r"^[ \t]*-[ \t]*\*Test Scenario:\*(.*)$", re.M)  # its "[Tier 1]" / "[e2e]" label follows
+_STP_SCENARIO_RE = re.compile(r"^[ \t]*-[ \t]*\*Test Scenario:\*(.*)$", re.M)
 
 
 def _counted(kinds: list[str], noun: str) -> str:
@@ -8387,10 +8416,8 @@ def _stp_pr_text(jira_id: str, jira_url: str, text: str, path: str) -> tuple[str
             phases.append(f"{m.group(1).strip()} {m.group(2).strip()}")
 
     reqs, ts_map = _parse_stp_requirements(body, jira_id)
-    scenarios = [next((lab for lab in re.findall(r"\[([^\]]+)\]", m.group(1)) if not re.match(r"P\d", lab)), "")
-                 for m in _STP_SCENARIO_RE.finditer(body)]
-    if not scenarios:  # the older "- **TS-01: title** [e2e, P1]" form
-        scenarios = [next((lab for lab in ts["labels"] if not re.match(r"P\d", lab)), "") for ts in ts_map.values()]
+    # The older "- **TS-01: title** [e2e, P1]" form has no "*Test Scenario:*" lines.
+    scenarios = len(_STP_SCENARIO_RE.findall(body)) or len(ts_map)
 
     feature = _stp_feature(body)
     ticket = f"[{jira_id}]({jira_url}/browse/{jira_id})" if jira_url else jira_id
@@ -8399,7 +8426,7 @@ def _stp_pr_text(jira_id: str, jira_url: str, text: str, path: str) -> tuple[str
         what.append("- Feature maturity: " + ", ".join(phases))
     if goals := _counted(_STP_GOAL_RE.findall(body), "testing goal"):
         what.append(f"- {goals}")
-    if found := _counted(scenarios, "test scenario"):
+    if found := _counted([""] * scenarios, "test scenario"):
         traced = ", ".join(reqs[:8]) + (f" and {len(reqs) - 8} more" if len(reqs) > 8 else "")
         what.append(f"- {found}" + (f", traced to {traced}" if traced else ""))
 
@@ -9267,7 +9294,7 @@ _PHASE_ORDER = ["stp", "std", "codegen"]
 # patterns: "{sub}/{id}/...") — _phase_output_targets() also derives the
 # canonical "{id}/{sub}/..." counterpart so reset clears both layouts.
 _PHASE_OUTPUTS: dict[str, list[str]] = {
-    "stp": ["stp/{id}/{id}_test_plan.md", "stp/{id}/{id}_regression_analysis.yaml",
+    "stp": ["stp/{id}/{id}_test_plan.md", "stp/{id}/{id}_regression_analysis.yaml", "stp/{id}/{id}_scenario_tiers.yaml",
             "reviews/{id}/{id}_stp_review.md",
             "reviews/{id}/{id}_stp_refinement_log.md", "reviews/{id}/{id}_stp_feedback.md"],
     "std": ["std/{id}/", "reviews/{id}/{id}_std_review.md",
@@ -9873,12 +9900,14 @@ def pipeline_traceability(jira_id: str):
     # No STD yet: the STP's own scenarios, so the view is not empty until the
     # STD exists. link "stp" = planned only, nothing to match a test against.
     if not std_scenarios:
+        tiers = _scenario_tiers(jira_id)
         for ts in ts_order:
             entry = ts_map[ts]
+            tier = tiers.get(ts, {})
             scenario_out = {
                 "stp_id": ts, "std_test_id": None, "title": entry["title"], "link": "stp",
                 "tests": [], "coverage_status": None, "priority": None,
-                "test_type": ", ".join(entry["labels"]) or None, "coverage_targets": None,
+                "test_type": tier.get("tier") or tier.get("test_type") or ", ".join(entry["labels"]) or None, "coverage_targets": None,
             }
             unique_scenarios[ts] = scenario_out
             if not entry["requirements"]:

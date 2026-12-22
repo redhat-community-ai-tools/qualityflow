@@ -378,7 +378,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on adding projects, skills
 
 | Term | Definition |
 |------|-----------|
-| **STP** | Software Test Plan — markdown document mapping Jira requirements to test scenarios with tier classification |
+| **STP** | Software Test Plan — markdown document mapping Jira requirements to test scenarios. The tier of each scenario, and why, is in a file beside it |
 | **STD** | Software Test Description — YAML specification derived from an STP, listing each test scenario with preconditions, steps, and expected results |
 | **PSE** | Preconditions / Steps / Expected — structured docstring format used in all generated test stubs |
 | **Tier** | Project-defined test classification level. Each tier has its own language, framework, and scope — defined via `tier*.yaml` configs |

@@ -26,12 +26,15 @@ hand).** From the repo root:
 python3 skills/output-validator/validate_doc.py <stp_file> \
   [--template <stp template>] \
   [--stp-header "{project_context.stp_header without leading '# '}"] \
-  [--jira <jira_data.yaml>] [--yaml]
+  [--jira <jira_data.yaml>] [--tiers <scenario_tiers.yaml>] [--yaml]
 ```
 
 - `--jira`: the jira-collector snapshot. Defaults to
   `{JIRA_ID}_jira_data.yaml` beside the STP, which is where jira-collector
   writes it, so it is usually not needed.
+
+- `--tiers`: the scenario tiers file. Defaults to
+  `{JIRA_ID}_scenario_tiers.yaml` beside the STP, where stp-generator writes it.
 
 - `--template`: the template the STP was built from, in template-engine's
   order. If `project_context.repo_rules.stp_template` is set, write it to
@@ -68,8 +71,12 @@ The script deterministically covers two layers.
   sub-item ("see Known Limitations") is not an item and passes.
 - **QF's contract, for every team.** Section III entry format
   (`- **[Jira-ID]**` + `*Test Scenario:*` + `*Priority:*`, or the table
-  layout), inline tier/test-type tags (`[Tier 1]`, never
-  `Tier 1 (Functional)`), `TS-{NN}` ids unique (sequential order is a
+  layout), no tier or test type in Section III (`content.no_tiers_in_stp`), no
+  numbered steps and no `*Details:*`, `*Steps:*`, `*Preconditions:*` or
+  `*Expected:*` sub-items under a scenario (`content.scenarios_have_no_steps`),
+  a scenario over 35 words (warning), a scenario tiers file whose entries match
+  the STP's ids, each with a tier and a reason (`tiers.match_scenarios`; no
+  file is a warning), `TS-{NN}` ids unique (sequential order is a
   warning), unique requirement summaries, the fixed generic-scenario strings,
   code fences, NFR-scenario keyword cross-reference (warning), `[Name/Date]`
   placeholders never replaced by status prose, `Decision:`/`Justification:`
@@ -129,7 +136,7 @@ validation_results:
   checks:
     structure.document_header: pass
     content.template_items: pass
-    content.valid_test_tiers: pass
+    content.no_tiers_in_stp: pass
     # ... one line per script check ...
   errors: []
   warnings:
@@ -154,7 +161,8 @@ Some issues can be auto-fixed after the script identifies them:
 
 | Issue | Auto-Fix |
 |:------|:---------|
-| Wrong tier format | Convert "Tier 1 (Functional)" to "[Tier 1]" |
+| Tier or test type in Section III | Move it to the scenario's `tier` / `test_type` in the scenario tiers file |
+| Steps, preconditions or details under a scenario | Move them to that scenario's `std_notes` in the scenario tiers file |
 | Missing horizontal rule | Insert `---` at expected positions |
 | Trailing whitespace | Remove |
 | Old metadata field name | Rename "Feature in Jira" to "Feature Tracking", "Jira Tracking" to "Epic Tracking" |

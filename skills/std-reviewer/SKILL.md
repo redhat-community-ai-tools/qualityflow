@@ -175,7 +175,7 @@ Scenario(s), Tier, Priority; search the STD `scenarios` array for a match.
    extract keywords (nouns/verbs, minus stop words); overlap =
    `shared / min(keywords_A, keywords_B)`; ≥ 0.50 counts as a match; multiple matches →
    highest overlap wins.
-3. **Tier match** and 4. **Priority match** (P0/P1/P2): a mismatch is a separate MAJOR
+3. **Tier match** (against `{JIRA_ID}_scenario_tiers.yaml` beside the STP, or the STP's own tags when it has no such file) and 4. **Priority match** (P0/P1/P2): a mismatch is a separate MAJOR
    finding, not a traceability failure.
 
 **Classification:** Full match = ID match AND overlap ≥ 0.50 → traced. Weak match = ID

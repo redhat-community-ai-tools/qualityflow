@@ -217,7 +217,7 @@ regression_data:
 
 Consumes the agent's Output Format as documented in `agents/stp-generator.md`.
 
-**Phase summary:** Phase 4 Complete — STP Generated: total scenario count with the Tier 1 / Tier 2 breakdown.
+**Phase summary:** Phase 4 Complete — STP Generated: total scenario count (the tier of each is in `{JIRA_ID}_scenario_tiers.yaml`, not in the STP).
 
 ### Step 4: Post-Processing Phase (Sequential)
 
@@ -245,7 +245,7 @@ Consumes the agent's Output Format as documented in `agents/document-formatter.m
 Report to user:
 
 - File saved at: `<file_path>`
-- Test scenario counts: Tier 1: X, Tier 2: Y, Total: Z
+- Test scenario count, and where the tier of each is explained: `outputs/{JIRA_ID}/stp/{JIRA_ID}_scenario_tiers.yaml`
 - Any validation warnings
 - The `LSP unavailable (...)` line from Phase 3, verbatim, if there was one
 
@@ -269,7 +269,8 @@ Return YAML with:
 ```yaml
 status: success/partial/failed
 file_path: <path to saved STP>
-test_counts:
+scenario_tiers_file: <path to the scenario tiers file>
+test_counts:                 # from the scenario tiers file
   tier1: <count>
   tier2: <count>
   total: <count>

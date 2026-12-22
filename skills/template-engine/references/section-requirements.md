@@ -125,16 +125,14 @@ line. Add **Other** only for a risk no category fits.
 
 ```markdown
 - **[PROJ-72329]** — As a user, I want to hot-attach a network interface to a running resource
-  - *Test Scenario:* **TS-01**: [Tier 1] Verify hot-attach adds the interface and traffic flows
+  - *Test Scenario:* **TS-01**: Verify hot-attach adds the interface and traffic flows
     - *Priority:* P0
 ```
 
 Each requirement: ID in bold brackets, user-story summary, and per scenario a
-`TS-{NN}` id (sequential in document order — see SKILL.md Scenario IDs), the
-inline classification tag (`[Tier N]` in tier mode, `[functional]` /
-`[integration]` / `[e2e]` / `[unit]` in auto mode — std-orchestrator parses it
-from this line, so never move it to a separate `*Test Type:*` line) and the
-priority. No two scenarios verify the
+`TS-{NN}` id (sequential in document order — see SKILL.md Scenario IDs) and the
+priority. No tier, test type or test steps: the tier and its reason are in
+`{JIRA_ID}_scenario_tiers.yaml` (stp-generator Rule J). No two scenarios verify the
 same outcome (scenario-builder "Goals and scenarios are not duplicated").
 
 ### Section IV — Sign-off and Approval

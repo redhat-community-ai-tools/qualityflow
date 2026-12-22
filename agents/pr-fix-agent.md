@@ -200,7 +200,8 @@ When `fix_action` is `restructure`:
 
 When `fix_action` is `reclassify`:
 1. Read the comment to determine the correct tier
-2. Update the tier assignment in Section III
+2. Update `tier` and `why` for the scenario in `{JIRA_ID}_scenario_tiers.yaml`
+   (in Section III only when the STP itself still carries tiers)
 3. If changing from Tier 1 to Tier 2 (or vice versa), update the framework
    reference accordingly
 

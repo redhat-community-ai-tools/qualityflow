@@ -55,8 +55,8 @@ When `project_context.repo_rules` is available:
   template, not the local copy.
 - **`stp_guide`** — context for testing goals (SMART criteria, P0/P1/P2), risk
   categories, entry/exit criteria, STP lifecycle.
-- **`testing_tiers`** — defines Tier 1 vs Tier 2 for this project; use for Rule J and
-  Dimension 3 tier-distribution checks.
+- **`testing_tiers`** — defines this project's tiers; use it to judge the scenario tiers
+  file (Rule J).
 - **`stp_review_rules`** — the team's own STP review checklist (for example the
   design-docs repo's `AGENTS.md`, which its bots and human reviewers apply to STP
   PRs). Apply its section checklists in addition to these dimensions, mapping its
@@ -237,10 +237,22 @@ Developer Handoff (I.3) must place kickoff in the **design phase**, before imple
 **MAJOR:** "after PR is merged", "after implementation", "post-merge review".
 **Acceptable:** design-phase kickoff; "kickoff scheduled/completed" (with date).
 
-#### Rule J — One Tier Per Row
+#### Rule J — No Tiers and No Test Design in the STP
 
-**CRITICAL:** any Section III item with more than one tier ("Tier 1 / Tier 2", tiers
-joined by comma or "and"). Exactly ONE tier per item.
+The STP says what is tested. The tier of each scenario, and why, is in
+`{JIRA_ID}_scenario_tiers.yaml` beside the STP: read it when it is there. Never ask
+for a tier in the STP, even when the team's rules or template do.
+
+**MAJOR:** a tier or test type in Section III; steps, preconditions, exact fields or
+values that only a test author needs, or `*Details:*` under a scenario (fix: move them
+to the scenario's `std_notes` in the tiers file, never delete them); a tiers-file entry
+whose `why` does not support its tier, or only restates the tier's definition (name the
+scenario and what in it decides otherwise). **MINOR:** a scenario over 35 words that
+still reads as one action and one result. A missing tiers file is not a finding, and an
+imported STP (`{JIRA_ID}_stp_source.yaml` exists) keeps the tiers its team wrote.
+
+**Never raise a finding that asks a scenario for more depth than this.** A missing pass
+criterion is a finding; a missing step, field name, order or repetition count is not.
 
 #### Rule K — Cross-Section Consistency
 
@@ -340,7 +352,7 @@ packages from `components.yaml`).
 
 `files_changed: "large"` (>5k lines) → `multi-package`.
 
-**Step 2 — tier efficiency.** Per scenario, is the tier the minimum with equivalent
+**Step 2 — tier efficiency** (tiers from the scenario tiers file; skip without one). Per scenario, is the tier the minimum with equivalent
 coverage?
 
 | Classification | Minimum Viable Tier |
@@ -445,9 +457,8 @@ human-review feedback):
 **CRITICAL:** generic scenario ("Verify feature works correctly"). **MAJOR:**
 internal-mechanism language; duplicate scenarios; a scenario with no observable pass
 criterion where `stp_review_rules` or the team's template asks for one (**MINOR**
-where neither does). **MINOR:** several sentences, a step list or commands in a
-scenario. Never flag a scenario for its length alone: the team's template examples
-set how long a scenario is.
+where neither does); several sentences, a step list or commands in a scenario
+(Rule J: they belong in the STD).
 
 **Duplicates are judged across the whole section**, per scenario-builder "Goals and
 scenarios are not duplicated": two scenarios with the same setup and action where one's
@@ -461,7 +472,7 @@ Testing Goals list that maps one-to-one onto the scenarios — **MAJOR**. **MINO
 STD exists yet.
 
 **Distribution:** positive AND negative present; reasonable P0/P1/P2 spread (P0 for
-core, not everything); appropriate Tier 1/2 split (complex workflows Tier 2); ≥2
+core, not everything); ≥2
 scenarios per distinct requirement.
 
 **Priority heuristics:** primary capability's first positive scenario / core happy path
