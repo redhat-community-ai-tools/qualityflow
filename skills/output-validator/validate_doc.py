@@ -545,12 +545,35 @@ def check_tiers(rep, ids, tiers):
     rep.check("tiers.match_scenarios", not bad, "Scenario tiers file: %s" % "; ".join(bad[:8]))
 
 
+def goals_out_of_order(text):
+    """Testing goals listed after a less important one: each run of
+    `- **[P0]** ...` lines must go P0, P1, P2. A heading or a group label
+    starts a new run, so a template that groups its goals is not flagged, and
+    neither are the examples in its comments."""
+    text = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group().count("\n"), text, flags=re.S)
+    bad, last = [], -1
+    for n, line in enumerate(text.splitlines(), 1):
+        m = re.match(r"\s*[-*] \*\*\[?P(\d)\b", line)
+        if m:
+            p = int(m.group(1))
+            if p < last:
+                bad.append("line %d (P%d after P%d)" % (n, p, last))
+            last = max(last, p)
+        elif line.strip() and not line[:1].isspace():
+            last = -1
+    return bad
+
+
 def validate(text, stp_header=None, template=None, jira=None, tiers=None):
     tmpl = read_template(template if template is not None
                          else BUNDLED_TEMPLATE.read_text(encoding="utf-8"))
     rep = Report()
     lines = text.splitlines()
     nonempty = [ln for ln in lines if ln.strip()]
+
+    bad = goals_out_of_order(text)
+    rep.check("content.goals_in_priority_order", not bad,
+              "Testing goals must be listed P0, then P1, then P2: %s" % "; ".join(bad[:5]))
 
     # --- structure (from the template) -------------------------------------
     first = nonempty[0] if nonempty else ""
@@ -973,6 +996,11 @@ def self_test():
     fails = {k: v for k, v in rep.checks.items() if v == "fail"}
     assert not fails, "clean fixture should pass, got: %s / %s" % (fails, rep.errors)
     assert not rep.warnings, rep.warnings
+
+    goals = "- **[P0]** a\n  more\n- **[P1]** b\n- **[P0]** c\n"
+    assert goals_out_of_order(goals) == ["line 4 (P0 after P1)"], goals_out_of_order(goals)
+    assert not goals_out_of_order("<!--\n- **[P2]** example -->\n- **[P0]** a\n")
+    assert not goals_out_of_order(goals.replace("- **[P0]** c", "**Group:**\n\n- **[P0]** c"))
 
     bad = good.replace("Some overview text.",
                        "Some overview text.\n```bash\nls\n```\n"

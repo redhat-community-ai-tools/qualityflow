@@ -74,7 +74,7 @@ The script deterministically covers two layers.
   layout), no tier or test type in Section III (`content.no_tiers_in_stp`), no
   numbered steps and no `*Details:*`, `*Steps:*`, `*Preconditions:*` or
   `*Expected:*` sub-items under a scenario (`content.scenarios_have_no_steps`),
-  a scenario over 35 words (warning), a scenario tiers file whose entries match
+  testing goals listed P0 then P1 then P2, a scenario over 35 words (warning), a scenario tiers file whose entries match
   the STP's ids, each with a tier and a reason (`tiers.match_scenarios`; no
   file is a warning), `TS-{NN}` ids unique (sequential order is a
   warning), unique requirement summaries, the fixed generic-scenario strings,
