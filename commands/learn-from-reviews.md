@@ -33,8 +33,9 @@ A lesson needs all of:
   replies (`reply_to`). A bot finding people rejected is not a lesson; when a bot keeps
   making it, note it under "Not lessons" so it is not proposed again;
 - it is about how an STP is written, not a fact of one feature;
-- the team's own files (`repo_files` in `repositories.yaml`) do not already say it. When
-  they do, the fix is for QualityFlow to follow them: report that instead.
+- when the team's own files (`repo_files` in `repositories.yaml`) already say it, it is
+  still a lesson if reviewers keep having to ask: name the file in it. Never propose one
+  that contradicts them.
 
 Requests for steps, fields, commands or exact values are about the STD, and a request for
 a tier is about the scenario tiers file: neither becomes an STP lesson.
