@@ -72,7 +72,7 @@ import yaml
 from fastapi import FastAPI, HTTPException, Header, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
-from config.model_policy import review_bots
+from config.model_policy import review_bots, waits_for_bots
 import qf_pr  # the PR helpers ui.py shares with pipeline_runner.py review-loop
 import run_agent  # at import, not at first run: it reads its token before the server seals its secrets
 
@@ -8113,7 +8113,8 @@ def _github_update_ref(owner_repo: str, branch: str, sha: str, token: str) -> No
     _github_api("PATCH", url, token, {"sha": sha, "force": True})
 
 
-def _github_create_pr(upstream_repo: str, head: str, base: str, title: str, body: str, token: str) -> dict:
+def _github_create_pr(upstream_repo: str, head: str, base: str, title: str, body: str, token: str,
+                      draft: bool = False) -> dict:
     """Create a GitHub Pull Request. Supports cross-repo (fork) PRs.
 
     Args:
@@ -8124,9 +8125,10 @@ def _github_create_pr(upstream_repo: str, head: str, base: str, title: str, body
     url = f"https://api.github.com/repos/{upstream_repo}/pulls"
     try:
         result = _github_api("POST", url, token, {
-            "title": title, "body": body, "head": head, "base": base,
+            "title": title, "body": body, "head": head, "base": base, **({"draft": True} if draft else {}),
         })
-        return {"url": result["html_url"], "number": result["number"], "state": result["state"]}
+        return {"url": result["html_url"], "number": result["number"], "state": result["state"],
+                "draft": bool(result.get("draft"))}
     except RuntimeError as e:
         if "422" in str(e) and "already exists" in str(e).lower():
             return _github_find_pr(upstream_repo, head, token)
@@ -8772,7 +8774,8 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
     try:
         pr_result: dict = {}
 
-        def _push_and_pr(upstream_repo: str, base_branch: str, files: list[dict], pr_title: str, pr_body: str) -> dict:
+        def _push_and_pr(upstream_repo: str, base_branch: str, files: list[dict], pr_title: str, pr_body: str,
+                         draft: bool = False) -> dict:
             """Push files to fork (or upstream if allowed) and create a PR."""
             # Resolve where to push — fork or upstream
             push_repo = _github_resolve_fork(upstream_repo, token)
@@ -8819,7 +8822,7 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
             # Create PR on upstream — head is 'user:branch' for forks, 'branch' for same-repo
             push_user = push_repo.split("/")[0]
             head_ref = f"{push_user}:{branch_name}" if is_fork else branch_name
-            return _github_create_pr(upstream_repo, head_ref, base_branch, pr_title, pr_body, token)
+            return _github_create_pr(upstream_repo, head_ref, base_branch, pr_title, pr_body, token, draft)
 
         # The description a new PR opens with: the repo's own PR template,
         # filled in. GitHub keeps an open PR's description, which people edit.
@@ -8839,7 +8842,10 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
                 has_tests = any(f in all_files for f in file_groups["primary"] + file_groups["tier2"])
                 pr_body = _describe(owner_repo, _files_pr_text(jira_id, jira_url, all_files, has_tests),
                                     f"Generated with QualityFlow for {jira_id}.")
-            pr_result = _push_and_pr(owner_repo, base_branch, all_files, title, pr_body)
+            # An STP's PR waits as a draft for the team's review bot: the
+            # review loop fixes what it finds, then marks the PR ready.
+            pr_result = _push_and_pr(owner_repo, base_branch, all_files, title, pr_body,
+                                     draft=bool(tests_target) and waits_for_bots(ROOT, jira_id))
 
         # --- Push tier2 files to tier2 repo (if separate) ---
         if tier2_separate:
@@ -8876,8 +8882,10 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
         }
         if body.get("stp_folder"):
             pr_info["stp_folder"] = body["stp_folder"]
-        if existing.get("comments_pulled_at") and updating:
-            pr_info["comments_pulled_at"] = existing["comments_pulled_at"]
+        if pr_result.get("draft"):
+            pr_info["draft"] = True
+        if updating:  # what the review loop keeps here
+            pr_info.update({k: existing[k] for k in ("comments_pulled_at", "bot_rounds", "bot_done", "draft") if existing.get(k)})
         if tier2_pr_info:
             pr_info["tier2_pr"] = {
                 "target_repo": tier2_target["full_name"],

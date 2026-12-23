@@ -156,9 +156,12 @@ uv run pipeline_runner.py review-loop [--label qf-autofix] [--max 2] [--dry-run]
     reviewer notes, runs /refine-stp --address-findings, commits the changed
     documents on the same PR branch and posts one summary comment. Review bots
     the project lists in `pr_review_bots` are read too and each of their threads
-    is answered (at most 3 passes on bot findings alone). Off unless
+    is answered (at most 10 passes on bot findings alone). With such bots an
+    STP's PR opens as a draft and is marked ready once they reviewed its
+    latest commit and have nothing open; a bot out of free reviews is asked
+    again when it has one (`--until-ready` waits for it). Off unless
     the team's pr_autofix toggle is true AND a person labelled the PR
-    qf-autofix. Never force-pushes, merges, closes or relabels; skips a PR
+    qf-autofix (or it is such a draft). Never force-pushes, merges, closes or relabels; skips a PR
     whose branch head is not a QualityFlow commit. Schedule it like watch,
     where outputs/ lives, with GH_TOKEN and the model runtime's credentials
 

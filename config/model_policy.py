@@ -55,6 +55,13 @@ def review_bots(root, issue):
     return tuple(str(b) for b in bots) if isinstance(bots, list) else ()
 
 
+def waits_for_bots(root, issue):
+    """Whether a new STP PR stays a draft until the project's review bots have
+    nothing left to say: only where the PR loop runs (`pr_autofix`), since the
+    loop is what marks it ready."""
+    return bool(feature_toggles(root, issue).get("pr_autofix") and review_bots(root, issue))
+
+
 def default_model(policy, phase, runtime):
     tier = ("review" if phase in ("stp_review", "std_review") else
             "cheap" if phase in ("collection", "formatting") else "standard")

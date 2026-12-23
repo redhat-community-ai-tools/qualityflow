@@ -68,6 +68,11 @@ dashboard writes: `url`, `number`, `target_repo`, `branch`, `stp_folder`,
    `gh pr create` with the description below.
 3. **Merged:** stop — the document now lives in its repo; change it there.
 
+When the project's `pr_autofix` toggle is on and its `project.yaml` lists
+`pr_review_bots`, open the STP's PR (not the tests') with `--draft` and record
+`draft: true` in `pr_info.yaml`: the review loop marks it ready once those bots
+have nothing open. Say so in the output, and that people are asked after that.
+
 Record the result in `pr_info.yaml`, with `pushed_blobs` set to each file's
 `git hash-object` value, so the next update can detect edits on the PR.
 

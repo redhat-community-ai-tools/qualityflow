@@ -28,7 +28,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import qf_pr
@@ -1648,8 +1649,9 @@ def _run_ticket(key, label, phase, model, push, api_key, runtime=None):
 _AUTOFIX_TOGGLE = "pr_autofix"
 _LOOP_MARKER = qf_pr.MARKER + "review-loop -->"
 # A push makes the bot review again, so its findings alone get this many passes
-# on one PR. A person's comment starts the count over.
-_BOT_ROUNDS = 3
+# on one PR before a person gets it as it is. A person's comment starts the
+# count over.
+_BOT_ROUNDS = 10
 # Whose comments may change a document with no person in between: the repo's
 # owner, its org's members and its collaborators (author_association). The
 # loop never reads anyone else's comment; it stays on the PR for a person.
@@ -1672,6 +1674,14 @@ def _local_doc(key, path):
     return out / m.group(1) / m.group(2) if m else None
 
 
+class _Bot(Exception):
+    """No comments to address, but the review bot is not done with the PR:
+    `step` is ask, wait, clean, silent or rounds (see _bot_step)."""
+    def __init__(self, step, bot, pr, until=None, answered=()):
+        super().__init__(step)
+        self.step, self.bot, self.pr, self.until, self.answered = step, bot, pr, until, answered
+
+
 def _review_plan(key, info, label, token):
     """What the loop would do for one recorded PR, or _Skip saying why not.
     Local checks first, so a PR it may not touch costs no GitHub call."""
@@ -1690,7 +1700,9 @@ def _review_plan(key, info, label, token):
     pr = qf_pr.github_api("GET", "%s/repos/%s/pulls/%s" % (qf_pr.API, info["target_repo"], info["number"]), token)
     if pr.get("state") != "open":
         raise _Skip("the PR is %s" % ("merged" if pr.get("merged_at") else pr.get("state")))
-    if label not in [l.get("name") for l in pr.get("labels") or []]:
+    # A draft QualityFlow opened to wait for the bots is the loop's until it is ready.
+    held = bool(info.get("draft") and pr.get("draft"))
+    if not held and label not in [l.get("name") for l in pr.get("labels") or []]:
         raise _Skip("no %s label on the PR" % label)
     head = pr.get("head") or {}
     head_repo = (head.get("repo") or {}).get("full_name")
@@ -1700,11 +1712,30 @@ def _review_plan(key, info, label, token):
     comments = qf_pr.new_review_comments(lambda url: qf_pr.github_api("GET", url, token),
                                          info["target_repo"], info["number"],
                                          info.get("comments_pulled_at") or "", _TRUSTED, bots)
+    api = lambda method, url, data=None: qf_pr.github_api(method, url, token, data)  # noqa: E731
+    handed_over = info.get("bot_done") == head["sha"]
+    if not comments and bots and not handed_over:
+        states = {b: qf_pr.bot_review_state(api, info["target_repo"], info["number"], head["sha"], b,
+                                            datetime.now(timezone.utc)) for b in bots}
+        for step in ("ask", "wait", "silent"):
+            for b, (state, until) in states.items():
+                if state == step:
+                    raise _Bot(step, b, pr, until)
+        answered = []
+        for b in bots:  # what a pass left open, or the bot did not accept
+            threads, done = qf_pr.bot_threads(api, info["target_repo"], info["number"], b)
+            comments += threads
+            answered += done
+        if not comments:
+            raise _Bot("clean", ", ".join(bots), pr, answered=answered)
+        comments.sort()
     if not comments:
         raise _Skip("no new review comments from the repo's owner, members or collaborators"
                     + (" or %s" % ", ".join(bots) if bots else ""))
     only_bots = all(login in bots for _, login, _ in comments)
     if only_bots and int(info.get("bot_rounds") or 0) >= _BOT_ROUNDS:
+        if not handed_over:
+            raise _Bot("rounds", ", ".join(bots), pr)
         raise _Skip("%s was already answered %d times; a person's comment starts it again" % (", ".join(bots), _BOT_ROUNDS))
     message = qf_pr.github_api("GET", "%s/repos/%s/git/commits/%s" % (qf_pr.API, head_repo, head["sha"]),
                                token).get("message") or ""
@@ -1718,6 +1749,32 @@ def _review_plan(key, info, label, token):
 def _pr_comment(info, token, text):
     qf_pr.github_api("POST", "%s/repos/%s/issues/%s/comments" % (qf_pr.API, info["target_repo"], info["number"]),
                      token, {"body": "%s\n%s" % (_LOOP_MARKER, text)})
+
+
+def _bot_step(info_file, info, b, token):
+    """Ask the bot for its review, or hand the PR to people: mark the draft
+    ready and say on the PR what the bot left. Returns what was done."""
+    name = b.bot.replace("[bot]", "")
+    if b.step == "wait":
+        return "waiting for %s until %s" % (name, b.until.astimezone().strftime("%H:%M"))
+    api = lambda method, url, data=None: qf_pr.github_api(method, url, token, data)  # noqa: E731
+    if b.step == "ask":
+        api("POST", "%s/repos/%s/issues/%s/comments" % (qf_pr.API, info["target_repo"], info["number"]),
+            {"body": qf_pr.bot_ask(b.bot)})
+        return "asked %s for a review" % name
+    if b.pr.get("draft") and info.get("draft"):
+        qf_pr.mark_ready(api, b.pr["node_id"])
+    text = {"clean": "%s reviewed this version and has no open comments. Ready for review." % name,
+            "silent": "%s did not answer three review requests, so this version has no review from it. "
+                      "Ready for review." % name,
+            "rounds": "%s still has comments after %d rounds of fixes, so a person has to decide on them. "
+                      "Ready for review." % (name, _BOT_ROUNDS)}[b.step]
+    if b.answered:
+        text += "\nAnswered but not resolved: " + ", ".join(b.answered)
+    _pr_comment(info, token, text)
+    info["bot_done"] = b.pr["head"]["sha"]  # said once per version
+    qf_pr.write_yaml(info_file, info)
+    return "handed over to people (%s)" % b.step
 
 
 def _reply_to_bots(key, info, plan, token):
@@ -1752,11 +1809,13 @@ def _address(key, info, plan, model, runtime, token):
     comments = plan["comments"]
     n, people = len(comments), ", ".join(sorted({login for _, login, _ in comments}))
     pending = qf_pr.notes_path(out, key, "stp")
+    waiting = [note["text"] for note in qf_pr.read_notes(pending)]  # a failed refine's notes are back on it
     for _, login, text in comments:
-        qf_pr.append_note(pending, "@" + login, text)
+        if text.strip() not in waiting:
+            qf_pr.append_note(pending, "@" + login, text)
     # The watermark moves before the run: a comment is never pulled twice,
     # even if the refine fails (its note then goes back on the queue).
-    info["comments_pulled_at"] = comments[-1][0]
+    info["comments_pulled_at"] = max(comments[-1][0], info.get("comments_pulled_at") or "")
     info["bot_rounds"] = int(info.get("bot_rounds") or 0) + 1 if plan["only_bots"] else 0
     (out / key / "reviews" / ("%s_pr_replies.yaml" % key)).unlink(missing_ok=True)  # an earlier pass's answers
     info_file = out / key / "state" / "pr_info.yaml"
@@ -1776,11 +1835,16 @@ def _address(key, info, plan, model, runtime, token):
                            **({"rereview": True} if stale else {}))
     except Exception as e:
         qf_pr.requeue_notes(pending, queued)
-        _pr_comment(info, token, "QualityFlow could not address %d new review comment(s) (from %s): %s\n\n"
-                    "They stay queued as reviewer notes for the next refine." % (n, people, _redact_secrets(str(e))[:500]))
+        if not info.get("refine_failed"):  # once, not on every retry
+            _pr_comment(info, token, "QualityFlow could not address %d new review comment(s) (from %s): %s\n\n"
+                        "They stay queued as reviewer notes for the next refine." % (n, people, _redact_secrets(str(e))[:500]))
+        info["refine_failed"] = True
+        qf_pr.write_yaml(info_file, info)
         print("%s: refine failed: %s" % (key, _redact_secrets(str(e))), file=sys.stderr)
         return False
     persist_usage(key, "stp_refine", result)
+    if info.pop("refine_failed", None):
+        qf_pr.write_yaml(info_file, info)
     cost = (result.get("usage") or {}).get("cost_usd")
     ran = "/refine-stp %s --address-findings ran with them as reviewer notes: verdict %s (model %s%s)." % (
         key, result.get("verdict") or "not reported", result.get("model") or "default",
@@ -1825,7 +1889,7 @@ def _address(key, info, plan, model, runtime, token):
     return True
 
 
-def review_loop(label, limit, model="", runtime=None, dry_run=False):
+def review_loop(label, limit, model="", runtime=None, dry_run=False, waits=None):
     """One pass of the PR review loop. For each open PR QualityFlow opened
     (recorded in outputs/<ticket>/state/pr_info.yaml, branch
     qualityflow/<ticket>) whose project turned the pr_autofix toggle on and
@@ -1834,7 +1898,13 @@ def review_loop(label, limit, model="", runtime=None, dry_run=False):
     with them (the dashboard's Request changes), commit the documents that
     changed on top of the PR's branch, and post one summary comment. A
     project's `pr_review_bots` are read too, and each of their threads gets an
-    answer: fixed, kept for the STD, or why not. Acts on
+    answer: fixed, kept for the STD, or why not. Before people review: a PR
+    QualityFlow opened as a draft for those bots needs no label, and stays a
+    draft until they reviewed its latest commit and have no open comment.
+    When a bot is out of free reviews, a later pass asks again once the time
+    it named has come; one request per repo and pass, as PRs opened by one
+    account share the allowance. `waits` (a list) collects when each PR that
+    is not done should be looked at again. Refines
     at most `limit` PRs. Never force-pushes, merges, closes or relabels.
     Returns the number of PRs a person has to look at.
 
@@ -1845,8 +1915,12 @@ def review_loop(label, limit, model="", runtime=None, dry_run=False):
     if not token:
         raise RuntimeError("the review loop needs GH_TOKEN (or GITHUB_TOKEN) in its environment")
     acted = failed = 0
+    waits = [] if waits is None else waits
+    spent = {}  # repo -> when its bot can review again, or None when asked in this pass
+    soon = lambda: datetime.now(timezone.utc) + timedelta(minutes=5)  # noqa: E731
     for info_file in sorted(_outputs_dir().glob("*/state/pr_info.yaml")):
         if acted >= limit:
+            waits.append(soon())
             print("--max %d reached; the rest wait for the next pass" % limit)
             break
         key = info_file.parent.parent.name
@@ -1857,6 +1931,24 @@ def review_loop(label, limit, model="", runtime=None, dry_run=False):
             plan = _review_plan(key, info, label, token)
         except _Skip as s:
             print("%s: skip: %s" % (key, s))
+            continue
+        except _Bot as b:
+            repo = info["target_repo"]
+            if b.step == "ask" and repo in spent:
+                print("%s: %s is busy with another PR of %s" % (key, b.bot, repo))
+                waits.append(spent[repo] or soon())
+                continue
+            if b.step in ("ask", "wait"):
+                spent[repo] = b.until
+                waits.append(b.until or soon())
+            if dry_run:
+                print("%s: %s: next step: %s" % (key, b.pr.get("html_url"), b.step))
+                continue
+            try:
+                print("%s: %s" % (key, _bot_step(info_file, info, b, token)))
+            except Exception as e:
+                failed += 1
+                print("%s: %s" % (key, _redact_secrets(str(e))), file=sys.stderr)
             continue
         except Exception as e:
             failed += 1
@@ -1871,6 +1963,8 @@ def review_loop(label, limit, model="", runtime=None, dry_run=False):
                   "changed documents on %s (no force) and comment on the PR" % (key, info["branch"]))
             continue
         os.environ.setdefault("QF_RUNNER", "cli")
+        if plan["bots"]:
+            waits.append(soon())  # a push gets a new review
         try:
             failed += not _address(key, info, plan, model, runtime, token)
         except Exception as e:  # one PR's error never stops the rest of the pass
@@ -1943,6 +2037,8 @@ def main(argv):
     r.add_argument("--model", default="", help="model override (default: inherit)")
     r.add_argument("--runtime", choices=_RUNTIMES, default=None,
                    help="CLI to run the refine with (default: $QF_RUNNER_DEFAULT_RUNTIME or codex)")
+    r.add_argument("--until-ready", action="store_true",
+                   help="keep going until no PR waits for a review bot, sleeping until its next free review")
     r.add_argument("--dry-run", action="store_true",
                    help="print what each PR would get; no GitHub writes, no runs, no files changed")
     args = ap.parse_args(argv)
@@ -1971,8 +2067,18 @@ def main(argv):
         sys.exit(0)
     if args.op == "review-loop":
         try:
-            failed = review_loop(args.label, args.max, model=args.model, runtime=args.runtime,
-                                 dry_run=args.dry_run)
+            misses = 0  # passes in a row where GitHub failed: a blip must not end a night's wait
+            while True:
+                waits = []
+                failed = review_loop(args.label, args.max, model=args.model, runtime=args.runtime,
+                                     dry_run=args.dry_run, waits=waits)
+                misses = misses + 1 if failed and not waits else 0
+                if misses and misses < 4:
+                    waits.append(datetime.now(timezone.utc) + timedelta(minutes=5))
+                if not (args.until_ready and waits) or args.dry_run:
+                    break
+                left = (min(waits) - datetime.now(timezone.utc)).total_seconds()
+                time.sleep(min(max(left, 60), 3600))
         except Exception as e:
             print("error: %s" % _redact_secrets(str(e)), file=sys.stderr)
             sys.exit(1)

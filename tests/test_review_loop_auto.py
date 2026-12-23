@@ -23,6 +23,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from email.message import Message
 from pathlib import Path
 
@@ -350,13 +351,152 @@ def test_a_bot_that_is_not_listed_is_ignored(loop, monkeypatch):
 
 def test_a_bot_alone_cannot_keep_the_loop_going(loop, monkeypatch, capsys):
     _bot(loop, monkeypatch)
-    qf_pr.write_yaml(loop.out / KEY / "state" / "pr_info.yaml", {**_info(loop), "bot_rounds": 3})
+    qf_pr.write_yaml(loop.out / KEY / "state" / "pr_info.yaml", {**_info(loop), "bot_rounds": 10, "bot_done": HEAD})
     assert pipeline_runner.review_loop("qf-autofix", 2) == 0
-    assert loop.runs == [] and "already answered 3 times" in capsys.readouterr().out
+    assert loop.runs == [] and "already answered 10 times" in capsys.readouterr().out
     loop.gh.issue = [{"user": {"login": "erin"}, "body": "Please also fix the title", "created_at":
                       "2026-10-01T12:30:00Z", "author_association": "OWNER"}]
     pipeline_runner.review_loop("qf-autofix", 2)  # a person's comment starts it again
     assert len(loop.runs) == 1 and _info(loop)["bot_rounds"] == 0
+
+
+# --- a draft waits for the review bot ----------------------------------------
+
+LIMITED = ("<!-- CodeRabbit review command invocation: 1 -->\n<details>\n<summary>Action not completed</summary>\n"
+           "Review rate limited. More included reviews will be available in 59 minutes.\n</details>")
+
+
+def _ago(minutes):
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@pytest.fixture
+def draft(loop, monkeypatch):
+    """The loop's PR as QualityFlow opens it for a team with a review bot: a
+    draft with no label. `ns.check`, `ns.threads` and `loop.gh.issue` say what
+    the bot did; `ns.said` collects what the loop posted, `ns.ready` whether
+    it took the PR out of draft."""
+    _bot(loop, monkeypatch)
+    loop.gh.line, loop.gh.reviews, loop.gh.issue = [], [], []
+    loop.gh.pr.update(labels=[], draft=True, node_id="PR_1")
+    qf_pr.write_yaml(loop.out / KEY / "state" / "pr_info.yaml", {**_info(loop), "draft": True})
+    loop.check, loop.threads, loop.said, loop.ready = {}, [], [], []
+    urlopen = urllib.request.urlopen
+
+    def github(req, *a, **k):
+        url, body = req.full_url, json.loads(req.data) if req.data else None
+        if "/check-runs" in url:
+            out = {"check_runs": [{"app": {"slug": "coderabbitai"}, "status": "completed", **loop.check}] if loop.check else []}
+        elif url.endswith("/git/commits/" + HEAD):
+            out = {"message": loop.gh.head_message, "tree": {"sha": "c" * 40}, "committer": {"date": _ago(120)}}
+        elif url.endswith("/graphql"):
+            if "markPullRequestReady" in body["query"]:
+                loop.ready.append(body["variables"]["id"])
+                out = {"data": {}}
+            else:
+                out = {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": loop.threads}}}}}
+        elif url.endswith("/replies"):
+            out = {}
+        else:
+            if req.get_method() == "POST" and url.endswith("/issues/4/comments"):
+                loop.said.append(body["body"])
+            return urlopen(req, *a, **k)
+        return _Resp(json.dumps(out).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", github)
+    return loop
+
+
+def _pass(ns):
+    ns.said.clear()
+    waits = []
+    assert pipeline_runner.review_loop("qf-autofix", 2, waits=waits) == 0
+    return waits
+
+
+def _thread(last_login, last="Not quite: say which team.", resolved=False):
+    return {"isResolved": resolved, "path": DOC, "line": 9,
+            "root": {"nodes": [{"author": {"login": "coderabbitai"}, "body": "Say why it is N/A.", "url": THREAD}]},
+            "last": {"nodes": [{"author": {"login": last_login}, "body": last, "createdAt": "2026-10-01T10:05:00Z"}]}}
+
+
+def test_a_bot_out_of_free_reviews_is_asked_again_when_it_has_one(draft):
+    draft.check = {"conclusion": "neutral", "output": {"title": "Review rate limited"}}
+    limited = {"user": {"login": BOT}, "body": LIMITED}
+    draft.gh.issue = [{**limited, "created_at": _ago(20), "updated_at": _ago(20)}]
+    [until] = _pass(draft)
+    left = (until - datetime.now(timezone.utc)).total_seconds() / 60
+    assert 38 < left < 41 and draft.said == []  # 59 minutes, said 20 minutes ago
+    draft.gh.issue = [{**limited, "created_at": _ago(61), "updated_at": _ago(61)}]
+    assert len(_pass(draft)) == 1
+    [ask] = draft.said
+    assert ask.splitlines()[0] == "@coderabbitai review"
+    draft.gh.issue.append({"user": {"login": "qe"}, "body": ask, "created_at": _ago(1)})
+    assert len(_pass(draft)) == 1 and draft.said == []  # asked a minute ago: wait for it
+    assert draft.runs == [] and draft.ready == []
+
+
+def test_a_paused_or_draft_skipping_bot_is_asked(draft):
+    for title in ("Review paused", "Review skipped: draft"):
+        draft.check = {"conclusion": "skipped", "output": {"title": title}}
+        _pass(draft)
+        assert draft.said[0].startswith("@coderabbitai review")
+
+
+def test_the_draft_is_ready_once_the_bot_has_nothing_open(draft):
+    draft.check = {"conclusion": "success", "output": {"title": "Finished"}}
+    draft.threads = [_thread("coderabbitai")]
+    _pass(draft)  # its answer to our fix is one more finding, not the end
+    assert "Not quite: say which team." in draft.runs[0]["notes"] and draft.ready == []
+    draft.threads = [_thread("qe", "Kept: the template asks for it."), _thread("coderabbitai", resolved=True)]
+    draft.gh.issue = []
+    assert _pass(draft) == [] and draft.ready == ["PR_1"]
+    [text] = draft.said
+    assert "has no open comments. Ready for review." in text and THREAD in text
+    assert _pass(draft) == [] and draft.said == [] and len(draft.runs) == 1  # said once
+
+
+def test_a_reply_in_a_thread_is_not_a_review(draft):
+    draft.check = {"conclusion": "neutral", "output": {"title": "Review rate limited"}}
+    review = {"user": {"login": BOT}, "commit_id": HEAD, "state": "COMMENTED", "submitted_at": "2026-10-01T10:00:00Z"}
+    draft.gh.reviews = [{**review, "body": ""}]
+    _pass(draft)
+    assert draft.ready == [] and draft.said[0].startswith("@coderabbitai review")
+    draft.gh.reviews = [{**review, "body": "", "state": "APPROVED"}]  # a later limit does not undo it
+    _pass(draft)
+    assert draft.ready == ["PR_1"]
+
+
+def test_people_get_the_pr_when_the_bot_is_never_done(draft):
+    draft.check = {"conclusion": "success", "output": {"title": "Finished"}}
+    draft.threads = [_thread("coderabbitai")]
+    qf_pr.write_yaml(draft.out / KEY / "state" / "pr_info.yaml", {**_info(draft), "bot_rounds": 10})
+    _pass(draft)
+    assert draft.ready == ["PR_1"] and "still has comments after 10 rounds" in draft.said[0] and draft.runs == []
+
+
+def test_people_get_the_pr_when_the_bot_does_not_answer(draft):
+    draft.check = {"conclusion": "skipped", "output": {"title": "Review paused"}}
+    draft.gh.issue = [{"user": {"login": "qe"}, "body": qf_pr.bot_ask(BOT), "created_at": _ago(m)} for m in (90, 60, 30)]
+    _pass(draft)
+    assert draft.ready == ["PR_1"] and "did not answer three review requests" in draft.said[0]
+
+
+def test_one_request_per_repo_and_pass(draft, monkeypatch, capsys):
+    _seed(draft.out, "PROJ-2", branch="qualityflow/proj-2")
+    f = draft.out / "PROJ-2" / "state" / "pr_info.yaml"
+    qf_pr.write_yaml(f, {**qf_pr.read_yaml(f), "draft": True, "number": 5})
+    draft.check = {"conclusion": "skipped", "output": {"title": "Review paused"}}
+    urlopen = urllib.request.urlopen
+
+    def two(req, *a, **k):
+        if req.full_url == API + "/pulls/5":
+            return _Resp(json.dumps({**draft.gh.pr, "head": {**draft.gh.pr["head"], "ref": "qualityflow/proj-2"}}).encode())
+        if "/issues/5/comments" in req.full_url or "/pulls/5/" in req.full_url:
+            return _Resp(b"[]")
+        return urlopen(req, *a, **k)
+    monkeypatch.setattr(urllib.request, "urlopen", two)
+    assert len(_pass(draft)) == 2 and len(draft.said) == 1  # they share one allowance
+    assert "PROJ-2: coderabbitai[bot] is busy with another PR" in capsys.readouterr().out
 
 
 # --- leaving a PR alone --------------------------------------------------------
