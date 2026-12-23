@@ -189,7 +189,8 @@ kept for the STD, or not changed and why.
 People see the PR when the bot is done with it: QualityFlow opens an STP's PR as
 a draft. The dashboard shows what the bot left and warns on Ask for review until
 nothing is open (`pipeline_runner.py pr-check` on the command line); asking
-people marks the PR ready. With `pr_autofix` on as well, the loop does all of it
+people marks the PR ready. Its Fix comments button runs the loop described here
+for one ticket, as the person who clicked, with `pr_autofix` off too. With `pr_autofix` on as well, the loop does all of it
 and marks the PR ready once the bot reviewed the latest commit and has no open
 comment. A bot on a free plan
 runs out of reviews (CodeRabbit: from one an hour, per person opening PRs), and

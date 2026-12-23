@@ -32,7 +32,9 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -943,6 +945,81 @@ def test_the_review_bot_is_checked_before_people_are_asked(env, monkeypatch):
 
     assert post("request-review", github_token=TOKEN, reviewers=["alice"]).status_code == 200
     assert [w[0] for w in writes] == ["requested_reviewers", "graphql"]  # asked, then out of draft
+
+
+def test_fix_bot_comments_runs_the_loop_as_the_person_who_clicked(env, monkeypatch):
+    """One click: a recorded refine with their credentials, a push, and the end
+    of the loop once the bot is done. It holds the ticket only while it fixes."""
+    jid, pr = "NOTE-5", ui.pipeline_runner
+    _seed_canonical(env, jid)
+    import shutil
+    shutil.rmtree(ui.OUTPUTS / jid / "std", ignore_errors=True)
+    stp = ui._artifact_path(jid, "stp")
+    ui._write_pr_info(jid, {"url": "u", "number": 4, "target_repo": "o/d", "branch": "b", "bot_rounds": 10, "bot_done": "x",
+                            "files": ["stps/a/feature.md"]})
+    monkeypatch.setattr(ui, "_GITHUB_TOKEN", "")
+    monkeypatch.setattr(ui, "_members_isolated", lambda: False)  # so no Jira sign-in is needed here
+    monkeypatch.setattr(ui, "_BOT_LOOP_MIN_WAIT", 0)
+    monkeypatch.setattr(ui, "review_bots", lambda root, key: ("coderabbitai[bot]",))
+    monkeypatch.setattr(ui, "_refuse_if_downstream_built", lambda *a: None)
+    monkeypatch.setattr(pr, "_outputs_dir", lambda: ui.OUTPUTS)
+    pushed, runs, steps = [], [], []
+    comment = ("2026-10-01T10:00:00Z", "coderabbitai[bot]", "Say why.")
+
+    def plan(key, info, label, token, named=False):
+        assert token == TOKEN and named
+        steps.append(info.get("bot_rounds"))
+        if len(steps) == 1:
+            return {"url": "u", "repo": "o/d", "head": "h", "comments": [comment], "bots": ("coderabbitai[bot]",), "only_bots": True}
+        raise pr._Bot("clean", "coderabbitai[bot]", {})
+
+    def refine(model, key, phase, creds=None, **kw):
+        runs.append((phase, creds["github_token"], "Say why." in ui.qf_pr.feedback_path(ui.OUTPUTS, key, "stp").read_text()))
+        assert client.post(f"/api/pipelines/{jid}/run/stp_review", headers=HDR,
+                           json={"github_token": TOKEN, "runtime": "codex"}).status_code == 409  # the ticket is held
+        stp.write_text("# fixed\n")
+        return {"verdict": "APPROVED", "output": "ok", "model": "m1"}
+    monkeypatch.setattr(pr, "_review_plan", plan)
+    monkeypatch.setattr(pr, "_bot_step", lambda *a: "handed over to people (clean)")
+    monkeypatch.setattr(pr, "_reply_to_bots", lambda *a: 1)
+    monkeypatch.setattr(pr, "_pr_comment", lambda *a: None)
+    monkeypatch.setattr(ui.qf_pr, "commit_on_branch", lambda *a, **k: pushed.append(a[3]) or "s" * 40)
+    monkeypatch.setattr(ui.run_agent, "dispatch_phase", refine)
+    real = pr.bot_pass
+
+    def no_wait(*a):
+        text, until = real(*a)
+        return text, until and datetime.now(timezone.utc)
+    monkeypatch.setattr(pr, "bot_pass", no_wait)
+
+    url = f"/api/pipelines/{jid}/bot-loop"
+    assert client.post(url, headers=HDR, json={"runtime": "codex"}).status_code == 400  # nobody's token but theirs
+    assert client.post(url, headers=HDR, json={"github_token": TOKEN, "runtime": "codex"}).status_code == 200
+    for _ in range(100):
+        if not client.get(url).json()["running"]:
+            break
+        time.sleep(0.05)
+    assert client.get(url).json() == {"running": False, "text": "handed over to people (clean)", "until": None,
+                                      "actor": client.get(url).json()["actor"]}
+    assert runs == [("stp_refine", TOKEN, True)] and steps == [None, 1]  # the count started over
+    assert pushed == [[{"path": "stps/a/feature.md", "content": "# fixed\n"}]]
+    assert ui._read_state(ui._state_dir(jid) / "pipeline_state.yaml")["phases"]["stp_refine"]["status"] == "completed"
+    assert TOKEN not in "".join(p.read_text(errors="replace") for p in (ui.OUTPUTS / jid).rglob("*") if p.is_file())
+    assert client.delete(url, headers=HDR).status_code == 404  # nothing left to stop
+
+
+def test_fix_bot_comments_waits_while_the_ticket_is_busy_and_can_be_stopped(env, monkeypatch):
+    jid, pr = "NOTE-6", ui.pipeline_runner
+    loop = {"running": True, "text": "", "until": None, "actor": "a", "stop": ui.threading.Event(), "stopped_by": "bob"}
+    monkeypatch.setattr(pr, "bot_pass", lambda key, token, address: address({}, {"comments": [1]}))
+    monkeypatch.setitem(ui._running_tasks, f"{jid}/stp_review", {"status": "running"})
+    t = ui.threading.Thread(target=ui._bot_loop, args=(jid, loop, "", "codex", {"github_token": TOKEN}))
+    t.start()
+    time.sleep(0.3)
+    assert loop["running"] and "stp_review run in progress" in loop["text"] and loop["until"]
+    loop["stop"].set()
+    t.join(5)
+    assert not loop["running"] and loop["text"] == "stopped by bob"
 
 
 def test_update_pr_answers_the_review_bot(env, captured_requests, monkeypatch):

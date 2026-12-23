@@ -161,7 +161,8 @@ pipeline_runner.py review-loop`. Schedule passes further apart than a refine tak
 
 **Review bot first, people after.** With `pr_review_bots` set, QualityFlow opens an STP's PR as
 a draft. On the dashboard, the ticket's page shows what the bot left, and Ask for review warns while it
-is not done (you can go ahead anyway). `uv run pipeline_runner.py pr-check PROJ-123` says the same on the
+is not done (you can go ahead anyway). Its **Fix comments** button runs the loop below for that ticket, as
+the person who clicked, until the bot has nothing open. `uv run pipeline_runner.py pr-check PROJ-123` says the same on the
 command line (`--ask` requests the review the bot owes, `--ready` marks the PR ready when it is done).
 With `pr_autofix` on too, the loop does it all, with no label needed: it fixes and answers what the bot finds, asks for a new review
 when the bot paused or its free reviews are back, and marks the PR ready when the bot has nothing

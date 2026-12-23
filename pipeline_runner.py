@@ -1792,10 +1792,11 @@ def _reply_to_bots(key, info, plan, token):
     return n
 
 
-def _address(key, info, plan, model, runtime, token):
+def _address(key, info, plan, model, runtime, token, run=None):
     """Queue the comments as reviewer notes, refine the STP with them, commit
     what changed on the PR's branch and say so on the PR. True when the PR is
-    up to date with them; False when a person has to step in."""
+    up to date with them; False when a person has to step in. `run` stands in
+    for run_phase and records the run itself (the dashboard's)."""
     out = _outputs_dir()
     comments = plan["comments"]
     n, people = len(comments), ", ".join(sorted({login for _, login, _ in comments}))
@@ -1822,7 +1823,7 @@ def _address(key, info, plan, model, runtime, token):
              .get("stp") or {}).get("review_stale") is True
     try:
         # ponytail: runtime/rereview only when set, so run_phase stand-ins keep working.
-        result = run_phase(model, key, "stp_refine", **({"runtime": runtime} if runtime else {}),
+        result = (run or run_phase)(model, key, "stp_refine", **({"runtime": runtime} if runtime else {}),
                            **({"rereview": True} if stale else {}))
     except Exception as e:
         qf_pr.requeue_notes(pending, queued)
@@ -1833,7 +1834,8 @@ def _address(key, info, plan, model, runtime, token):
         qf_pr.write_yaml(info_file, info)
         print("%s: refine failed: %s" % (key, _redact_secrets(str(e))), file=sys.stderr)
         return False
-    persist_usage(key, "stp_refine", result)
+    if not run:
+        persist_usage(key, "stp_refine", result)
     if info.pop("refine_failed", None):
         qf_pr.write_yaml(info_file, info)
     cost = (result.get("usage") or {}).get("cost_usd")
@@ -1878,6 +1880,26 @@ def _address(key, info, plan, model, runtime, token):
                    " The STP's approval was reset: it needs a new one." if reset else "", key, key))
     print("%s: pushed %s to %s" % (key, sha[:7], plan["url"]))
     return True
+
+
+def bot_pass(key, token, address):
+    """One step of the loop for one ticket, on a person's word (the dashboard's
+    Fix button). `address(info, plan)` does a round of fixes. Returns (what
+    happened, when to look again), with None for the time when it is over."""
+    info_file = _outputs_dir() / key / "state" / "pr_info.yaml"
+    info = qf_pr.read_yaml(info_file)
+    try:
+        plan = _review_plan(key, info, "", token, named=True)
+    except _Skip as s:
+        return str(s), None
+    except _Bot as b:
+        said = _bot_step(info_file, info, b, token)
+        soon = datetime.now(timezone.utc) + timedelta(minutes=5)
+        return said, (b.until or soon) if b.step in ("ask", "wait") else None
+    n = len(plan["comments"])
+    if not address(info, plan):
+        return "could not finish %d comment(s); the PR says why" % n, None
+    return "handled %d comment(s), waiting for the next review" % n, datetime.now(timezone.utc) + timedelta(minutes=5)
 
 
 def review_loop(label, limit, model="", runtime=None, dry_run=False, waits=None, ticket=""):

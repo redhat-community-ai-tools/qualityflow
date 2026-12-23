@@ -6568,6 +6568,16 @@ EOF</code></pre>
 
     // extra: optional fields merged into the POST body (e.g. {feedback} for
     // stp_refine / std_refine).
+    // What a run needs from this person's Settings, as the server's _run_identity reads it.
+    function _runCreds() {
+        var runtime = getUserRuntime(), claude = runtime === 'claude';
+        return Object.assign({ model: _selectedModel(), github_token: getUserGithubToken(), runtime: runtime,
+            cursor_api_key: getUserCursorApiKey(), codex_api_key: getUserCodexApiKey(), enmaas_api_key: getUserEnmaasApiKey(),
+            // Only Claude uses a Vertex credential; the others have their own keys.
+            gcp_adc: claude ? getUserGcpAdc() : '', gcp_project: claude ? getUserGcpProject() : '',
+            gcp_region: claude ? getUserGcpRegion() : '' }, getUserJiraCreds());
+    }
+
     async function runPhase(jiraId, phaseName, extra) {
         var key = jiraId + '/' + phaseName;
         var meta = phaseMetaFor(phaseName);
@@ -6648,13 +6658,7 @@ EOF</code></pre>
             var resp = await fetch('/api/pipelines/' + encodeURIComponent(jiraId) + '/run/' + encodeURIComponent(phaseName), {
                 method: 'POST',
                 headers: _apiHeaders({ 'Content-Type': 'application/json' }),
-                body: JSON.stringify(Object.assign({ model: _selectedModel(), github_token: getUserGithubToken(),
-                    runtime: runtime, cursor_api_key: cursorApiKey, codex_api_key: codexApiKey, enmaas_api_key: enmaasApiKey,
-                    // Only Claude uses a Vertex credential; Cursor, Codex and EnMaaS
-                    // authenticate with their own per-user API keys.
-                    gcp_adc: (runtime !== 'claude') ? '' : getUserGcpAdc(),
-                    gcp_project: (runtime !== 'claude') ? '' : getUserGcpProject(),
-                    gcp_region: (runtime !== 'claude') ? '' : getUserGcpRegion() }, jiraCreds, extra || {})),
+                body: JSON.stringify(Object.assign(_runCreds(), extra || {})),
             });
             console.log('[QF] POST response status:', resp.status);
             var data = await resp.json();
@@ -7845,7 +7849,7 @@ EOF</code></pre>
         var open = n ? n + ' open comment' + (n !== 1 ? 's' : '') : '';
         var step = b.step === 'ask' ? 'has not reviewed the latest version'
             : b.step === 'wait' ? 'is reviewing or out of free reviews, look again at ' +
-                new Date(b.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                _clock(b.until)
             : b.step === 'silent' ? 'did not answer three review requests'
             : n ? '' : 'is done, nothing open';
         return b.name + (step ? ' ' + step : '') + (open ? (step ? ', and has ' : ' has ') + open : '');
@@ -7855,13 +7859,60 @@ EOF</code></pre>
         var el = document.getElementById('prBots');
         if (!el) return;
         try {
+            var loop = await api('/api/pipelines/' + encodeURIComponent(jiraId) + '/bot-loop');
+            if (loop.running) {
+                setHtml(el, '<span class="text-qf-accent">Fixing the review bot\'s comments, started by ' + escapeHtml(loop.actor) + ': ' +
+                    escapeHtml(loop.text) + (loop.until ? ' (next look at ' + _clock(loop.until) + ')' : '') + '</span> ' +
+                    '<button onclick="stopBotLoop(\'' + escapeHtml(jiraId) + '\')" class="text-qf-red hover:underline">Stop</button>');
+                clearTimeout(_botLoopTimer);
+                _botLoopTimer = setTimeout(function() { if (document.getElementById('prBots') === el) _loadPrBots(jiraId); }, 10000);
+                return;
+            }
             var c = await _prCheck(jiraId);
             setHtml(el, c.bots.map(function(b) {
                 return '<span class="' + (b.step === 'reviewed' && !b.open.length ? 'text-qf-green' : 'text-qf-yellow') + '">' +
                     escapeHtml(_botText(b)) + '</span>';
             }).join(' · ') + (c.bots.some(function(b) { return b.step === 'ask'; })
-                ? ' <button onclick="askReviewBots(\'' + escapeHtml(jiraId) + '\')" class="text-qf-accent hover:underline">Ask it to review</button>' : ''));
+                ? ' <button onclick="askReviewBots(\'' + escapeHtml(jiraId) + '\')" class="text-qf-accent hover:underline">Ask it to review</button>' : '') +
+                (c.ready ? '' : ' <button onclick="fixBotComments(\'' + escapeHtml(jiraId) + '\')" ' +
+                    'class="ml-2 px-3 py-1 rounded-md bg-qf-accent hover:bg-blue-500 text-white font-medium transition-colors">Fix ' +
+                    escapeHtml(c.bots.map(function(b) { return b.name; }).join(' and ')) + ' comments</button>') +
+                (loop.text ? '<div class="mt-1">Last fix run: ' + escapeHtml(loop.text) + '</div>' : ''));
         } catch (e) { setHtml(el, 'Could not check the review bot: ' + escapeHtml(e.message)); }
+    }
+
+    var _botLoopTimer = null;
+    function _clock(iso) { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+
+    function fixBotComments(jiraId) {
+        if (!_confirmOtherTeam(jiraId, 'Fix its review comments')) return;
+        _showStyledConfirm({
+            title: 'Fix the review bot\'s comments?',
+            message: 'QualityFlow fixes the STP, updates the PR and answers each comment, then waits for the next review and repeats until ' +
+                'nothing is open (10 rounds at most). New comments from your team on the PR are handled too. It then marks the PR ready for review. ' +
+                'It works as you, with ' + runtimeLabel() + ' and the keys in your Settings, which the server keeps in memory until it ends. ' +
+                'You can close this page, and stop it at any time.',
+            confirmLabel: 'Start',
+            onConfirm: async function() {
+                try {
+                    await api('/api/pipelines/' + encodeURIComponent(jiraId) + '/bot-loop', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(_runCreds()) });
+                    showToast('Started: the ticket page shows how it goes', 'success');
+                } catch (e) {
+                    showToast('Could not start: ' + e.message, 'error');
+                    if (/in Settings/i.test(e.message || '')) openUserSettings();
+                }
+                _loadPrBots(jiraId);
+            }
+        });
+    }
+
+    async function stopBotLoop(jiraId) {
+        try {
+            await api('/api/pipelines/' + encodeURIComponent(jiraId) + '/bot-loop', { method: 'DELETE' });
+            showToast('Stopping: a fix that already started is finished first', 'info');
+        } catch (e) { showToast('Could not stop it: ' + e.message, 'error'); }
+        setTimeout(function() { _loadPrBots(jiraId); }, 1000);
     }
 
     async function askReviewBots(jiraId) {
@@ -7885,7 +7936,7 @@ EOF</code></pre>
                     title: 'The review bot is not done yet',
                     message: check.bots.filter(function(b) { return b.step !== 'reviewed' || b.open.length; }).map(_botText).join('. ') +
                         '.' + (check.bots.some(function(b) { return b.open.length; })
-                            ? ' To handle its comments first: Pull PR comments, then Request changes on the STP, then Update PR.' : ''),
+                            ? ' You can handle them first with the Fix button on this page.' : ''),
                     confirmLabel: 'Ask people anyway',
                     onConfirm: function() { askForReview(jiraId, true); }
                 });
@@ -8573,7 +8624,7 @@ EOF</code></pre>
     }
 
     // What's new: every changelog entry on its own page, and the ones this
-    // browser has not seen in a pop-up, once. A first visit gets the newest only.
+    // browser has not seen in a pop-up, once. A first visit gets the last three.
     function _changelogHtml(entries) {
         return entries.map(function(e) {
             return '<section class="bg-qf-card border border-qf-border rounded-lg p-5 mb-3">' +
@@ -8599,7 +8650,7 @@ EOF</code></pre>
         try { entries = (await api('/api/changelog')).entries; } catch (e) { return; }  // never in the way of the page
         if (!entries.length || _activeSection === 'changelog') return;
         var seen = entries.findIndex(function(e) { return e.id === _lsGet('qf_changelog_seen'); });
-        var fresh = entries.slice(0, seen < 0 ? 1 : seen);
+        var fresh = entries.slice(0, seen < 0 ? 3 : seen);
         if (!fresh.length) return;
         var overlay = document.createElement('div');
         overlay.className = 'fixed inset-0 bg-black/60 flex items-center justify-center z-50 backdrop-blur-sm';
@@ -8619,6 +8670,23 @@ EOF</code></pre>
         document.getElementById('clOk').onclick = function() { overlay.remove(); };
         document.getElementById('clAll').onclick = function() { overlay.remove(); navigateTo('changelog'); };
         document.getElementById('clOk').focus();
+    }
+
+    // A page left open keeps running the old version after a deploy: say so.
+    var _loadedCommit = null;
+    async function _checkNewVersion() {
+        var commit;
+        try { commit = (await api('/api/status')).commit; } catch (e) { return; }
+        if (!commit) return;
+        if (_loadedCommit === null) _loadedCommit = commit;
+        if (commit === _loadedCommit || document.getElementById('newVersionBar')) return;
+        var bar = document.createElement('div');
+        bar.id = 'newVersionBar';
+        bar.setAttribute('role', 'status');
+        bar.className = 'fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-qf-surface border border-qf-accent rounded-lg shadow-2xl px-4 py-3 text-sm text-qf-text flex items-center gap-3';
+        bar.innerHTML = '<span>QualityFlow was updated.</span><button onclick="location.reload()" ' +
+            'class="px-3 py-1 rounded-md bg-qf-accent hover:bg-blue-500 text-white font-medium">Reload to see what\'s new</button>';
+        document.body.appendChild(bar);
     }
 
     // Coverage is measured per repository, so it only means something inside one
@@ -10431,6 +10499,8 @@ EOF</code></pre>
     _hydrateNotificationsFromActivity();
     checkDashboardMode();
     _announceChangelog();
+    _checkNewVersion();
+    setInterval(_checkNewVersion, 300000);
     // Smart auto-refresh: faster when phases are running, exponential backoff on errors
     var _refreshInFlight = false;
     var _refreshIntervalIdle = 45000;   // base: 45s when idle
@@ -10477,6 +10547,7 @@ EOF</code></pre>
     document.addEventListener('visibilitychange', function() {
         _tabVisible = !document.hidden;
         if (_tabVisible) {
+            _checkNewVersion();
             _refreshBackoff = _getRefreshInterval(); // reset backoff when tab becomes active
             _isAutoRefresh = true;
             refreshData().finally(function() { _isAutoRefresh = false; });

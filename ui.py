@@ -61,7 +61,7 @@ import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 
@@ -74,6 +74,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 
 from config.model_policy import review_bots, waits_for_bots
 import qf_pr  # the PR helpers ui.py shares with pipeline_runner.py review-loop
+import pipeline_runner  # its PR review loop, for Fix the review bot's comments
 import run_agent  # at import, not at first run: it reads its token before the server seals its secrets
 
 logger = logging.getLogger("qualityflow.dashboard")
@@ -1973,6 +1974,7 @@ def dashboard_status(request: Request):
             user = {"name": w["actor_name"] or w["actor"], "email": w["email"]}
     return {
         "version": app.version,
+        "commit": os.environ.get("QF_COMMIT", ""),  # an open page offers a reload when it changes
         "mode": "production" if os.environ.get("GIT_REPO_URL") or has_api_key else "local",
         "auth_enabled": has_api_key,
         "auth_modes": _auth_modes(),
@@ -7301,35 +7303,9 @@ async def get_runner_models():
     }
 
 
-@app.post("/api/pipelines/{jira_id}/run/{phase}")
-async def run_pipeline_phase(jira_id: str, phase: str, request: Request, x_api_key: str = Header(default="")):
-    """Start a pipeline phase in the background. Returns immediately."""
-    _check_rate_limit(request)
-    await _check_identity(request, x_api_key, jira_id)
-
-    if not re.match(r"^[A-Z]+-\d+$", jira_id):
-        raise HTTPException(400, f"Invalid Jira ID: {jira_id}")
-    if phase not in _VALID_PHASES:
-        raise HTTPException(400, f"Unknown phase: {phase}. Valid: {_VALID_PHASES}")
-
-    try:
-        body = (await request.json()) or {}
-    except Exception:
-        body = {}
-
-    # Reviewer notes for "Request changes" — free text the refine command reads
-    # from a file (never argv). Meaningless for any other phase, so ignored there.
-    feedback = ""
-    if phase in _REFINE_PARENT:
-        feedback = body.get("feedback")
-        if feedback is None:
-            feedback = ""
-        if not isinstance(feedback, str):
-            raise HTTPException(400, "Reviewer notes must be a string")
-        feedback = feedback.strip()
-        if len(feedback) > 8000:
-            raise HTTPException(400, "Reviewer notes are too long (max 8000 characters)")
-
+def _run_identity(body: dict) -> tuple[str, str, dict]:
+    """(runtime, model, creds) a run was asked for with, or a 400 naming what
+    the person still has to paste in Settings."""
     # Runtime selector: exactly "claude" | "cursor" | "codex" | "enmaas" — no
     # case-folding, this is a value match, not free text. Anything
     # absent/empty/unrecognized silently falls back to the server default
@@ -7425,6 +7401,39 @@ async def run_pipeline_phase(jira_id: str, phase: str, request: Request, x_api_k
         "gcp_project": gcp_project,
         "gcp_region": gcp_region,
     }
+    return runtime, model, creds
+
+
+@app.post("/api/pipelines/{jira_id}/run/{phase}")
+async def run_pipeline_phase(jira_id: str, phase: str, request: Request, x_api_key: str = Header(default="")):
+    """Start a pipeline phase in the background. Returns immediately."""
+    _check_rate_limit(request)
+    await _check_identity(request, x_api_key, jira_id)
+
+    if not re.match(r"^[A-Z]+-\d+$", jira_id):
+        raise HTTPException(400, f"Invalid Jira ID: {jira_id}")
+    if phase not in _VALID_PHASES:
+        raise HTTPException(400, f"Unknown phase: {phase}. Valid: {_VALID_PHASES}")
+
+    try:
+        body = (await request.json()) or {}
+    except Exception:
+        body = {}
+
+    # Reviewer notes for "Request changes" — free text the refine command reads
+    # from a file (never argv). Meaningless for any other phase, so ignored there.
+    feedback = ""
+    if phase in _REFINE_PARENT:
+        feedback = body.get("feedback")
+        if feedback is None:
+            feedback = ""
+        if not isinstance(feedback, str):
+            raise HTTPException(400, "Reviewer notes must be a string")
+        feedback = feedback.strip()
+        if len(feedback) > 8000:
+            raise HTTPException(400, "Reviewer notes are too long (max 8000 characters)")
+
+    runtime, model, creds = _run_identity(body)
 
     # Check feature toggles — block disabled phases
     project_id = _infer_project(jira_id)
@@ -7686,6 +7695,139 @@ async def get_phase_run_status(jira_id: str, phase: str):
                 "request_id": task.get("request_id")}
     return {"status": "running", "phase": phase, "jira_id": jira_id,
             **_live_progress(jira_id, phase)}
+
+
+# Fix the review bot's comments: the review loop for one ticket, as the person
+# who clicked. Their credentials stay in this process's memory until it ends.
+# ponytail: in memory, so a restart ends it and the person clicks again.
+_bot_loops: dict[str, dict] = {}  # jira_id -> {running, text, until, actor, stop}
+_BOT_LOOP_MAX = timedelta(hours=24)
+_BOT_LOOP_MIN_WAIT = 30  # seconds
+
+
+def _bot_loop_round(jira_id: str, info: dict, plan: dict, model: str, runtime: str, creds: dict, actor: str) -> bool:
+    """One refine with the PR's comments, run and recorded like Request changes,
+    then pushed and answered on the PR. The ticket must be reserved."""
+    def run(_model, _key, phase, rereview=False, **_kw):
+        _snapshot_to_previous(_artifact_path(jira_id, "stp"), datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"))
+        state_file = _state_dir(jira_id) / "pipeline_state.yaml"
+
+        def _start(state):
+            state = state or {"jira_id": jira_id, "project": _infer_project(jira_id), "phases": {}}
+            _record_phase_result(state.setdefault("phases", {}), phase, {
+                "status": "in_progress", "started_ts": datetime.now(timezone.utc).isoformat(), "actor": actor})
+            return state
+        _atomic_yaml_update(state_file, _start)
+        _run_phase_background(jira_id, phase, model, creds=creds, runtime=runtime, actor=actor, rereview=rereview)
+        done = _read_state(state_file)["phases"].get(phase) or {}
+        if done.get("status") != "completed":
+            raise RuntimeError(done.get("error") or done.get("output") or "the refine did not finish")
+        return done
+    return pipeline_runner._address(jira_id, info, plan, model, runtime, creds["github_token"], run=run)
+
+
+def _bot_loop(jira_id: str, loop: dict, model: str, runtime: str, creds: dict) -> None:
+    key, end, misses = f"{jira_id}/stp_refine", datetime.now(timezone.utc) + _BOT_LOOP_MAX, 0
+
+    class Busy(Exception):
+        pass
+
+    def address(info, plan):
+        with _tasks_lock:  # the same rules as a click on Run
+            try:
+                _refuse_if_ticket_running(jira_id)
+            except HTTPException as e:
+                raise Busy(e.detail)
+            if sum(1 for v in _running_tasks.values() if v.get("status") == "running") >= _MAX_CONCURRENT_RUNS:
+                raise Busy("other runs are in progress")
+            _running_tasks[key] = {"status": "running", "started": datetime.now(timezone.utc).isoformat(), "actor": loop["actor"]}
+        loop.update(text=f"fixing {len(plan['comments'])} comment(s)", until=None)
+        try:
+            return _bot_loop_round(jira_id, info, plan, model, runtime, creds, loop["actor"])
+        finally:
+            with _tasks_lock:
+                if _running_tasks.get(key, {}).get("status") == "running":  # it never got to the run
+                    _running_tasks.pop(key)
+    try:
+        while True:
+            try:
+                text, until = pipeline_runner.bot_pass(jira_id, creds["github_token"], address)
+                misses = 0
+            except Busy as e:
+                text, until = f"waiting: {e}", datetime.now(timezone.utc) + timedelta(minutes=2)
+            except Exception as e:  # a GitHub blip must not end a night's wait
+                misses += 1
+                logger.exception("Review bot loop for %s", jira_id)
+                text = "stopped: " * (misses > 3) + pipeline_runner._redact_secrets(str(e))[:300]
+                until = datetime.now(timezone.utc) + timedelta(minutes=5) if misses <= 3 else None
+            if until and until > end:
+                text, until = "stopped after 24 hours; start it again to go on", None
+            loop.update(text=text, until=until.isoformat() if until else None)
+            if not until:
+                break
+            if loop["stop"].wait(max(_BOT_LOOP_MIN_WAIT, (until - datetime.now(timezone.utc)).total_seconds())):
+                loop["text"] = f"stopped by {loop['stopped_by']}"
+                break
+        _slack_pipeline_event(jira_id, "Review bot loop ended", loop["text"])
+    finally:
+        loop.update(running=False, until=None)
+
+
+@app.post("/api/pipelines/{jira_id}/bot-loop")
+async def start_bot_loop(jira_id: str, request: Request, x_api_key: str = Header(default="")):
+    """Work through the review bot's comments on the ticket's PR until it has
+    none: fix, answer, wait for its next review, then take the PR out of draft."""
+    _check_rate_limit(request)
+    await _check_identity(request, x_api_key, jira_id)
+    try:
+        body = (await request.json()) or {}
+    except Exception:
+        body = {}
+    _pr_target(jira_id)
+    if not review_bots(ROOT, jira_id):
+        raise HTTPException(409, "This project lists no review bot (pr_review_bots in its project.yaml)")
+    if not _load_project_toggles(_infer_project(jira_id)).get("stp_review", True):
+        raise HTTPException(400, "STP review is off for this project (stp_review)")
+    if not _phase_artifact_exists(jira_id, "stp"):
+        raise HTTPException(409, "Run STP first")
+    _refuse_if_downstream_built(jira_id, "stp")
+    runtime, model, creds = _run_identity(body)
+    creds["github_token"] = creds["github_token"] or ("" if _members_isolated() else _GITHUB_TOKEN)
+    if not creds["github_token"]:
+        raise HTTPException(400, "Paste your GitHub token in Settings first.")
+    who = await asyncio.to_thread(_actor_identity, request, x_api_key, body, _infer_project(jira_id))
+    loop = {"running": True, "text": "starting", "until": None, "actor": who["actor"], "stop": threading.Event()}
+    with _tasks_lock:
+        if (_bot_loops.get(jira_id) or {}).get("running"):
+            raise HTTPException(409, f"Already running, started by {_bot_loops[jira_id]['actor']}")
+        _bot_loops[jira_id] = loop
+    # A person asked, so the count of rounds on the bot's findings starts over.
+    info = _read_pr_info(jira_id)
+    if info.pop("bot_rounds", None) or info.pop("bot_done", None):
+        info.pop("bot_done", None)
+        _write_pr_info(jira_id, info)
+    threading.Thread(target=_bot_loop, args=(jira_id, loop, model, runtime, creds), daemon=True).start()
+    _audit("start_bot_loop", who["actor"], jira_id=jira_id, runtime=runtime, source=who["source"])
+    return {"status": "started"}
+
+
+@app.get("/api/pipelines/{jira_id}/bot-loop")
+def get_bot_loop(jira_id: str):
+    return {k: v for k, v in (_bot_loops.get(jira_id) or {"running": False}).items() if k in ("running", "text", "until", "actor")}
+
+
+@app.delete("/api/pipelines/{jira_id}/bot-loop")
+async def stop_bot_loop(jira_id: str, request: Request, x_api_key: str = Header(default="")):
+    """Stop it: at once while it waits, after the round while it fixes."""
+    await _check_identity(request, x_api_key, jira_id)
+    loop = _bot_loops.get(jira_id)
+    if not (loop and loop["running"]):
+        raise HTTPException(404, "It is not running")
+    who = await asyncio.to_thread(_resolve_actor, request, x_api_key, {}, _infer_project(jira_id))
+    loop["stopped_by"] = who
+    loop["stop"].set()
+    _audit("stop_bot_loop", who, jira_id=jira_id)
+    return {"status": "stopping"}
 
 
 @app.get("/api/claude/status")
