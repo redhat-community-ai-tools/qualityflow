@@ -1022,6 +1022,20 @@ def test_fix_bot_comments_waits_while_the_ticket_is_busy_and_can_be_stopped(env,
     assert not loop["running"] and loop["text"] == "stopped by bob"
 
 
+def test_runs_says_which_open_prs_have_a_review_bot(env, monkeypatch):
+    jid = "NOTE-8"
+    _seed_canonical(env, jid)
+    monkeypatch.setattr(ui, "review_bots", lambda root, key: ("coderabbitai[bot]",))
+
+    def has_bots(state):
+        ui._write_pr_info(jid, {"url": "u", "number": 4, "state": state})
+        ui._ttl_cache.clear() if hasattr(ui, "_ttl_cache") else None
+        rows = client.get("/api/pipelines").json()
+        rows = rows if isinstance(rows, list) else rows["pipelines"]
+        return next(r for r in rows if r["jira_id"] == jid)["pr"]["has_bots"]
+    assert has_bots("open") is True and has_bots("merged") is False
+
+
 def test_update_pr_answers_the_review_bot(env, captured_requests, monkeypatch):
     jid, bot = "PUSH-9", "coderabbitai[bot]"
     _seed_canonical(env, jid)

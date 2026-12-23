@@ -2536,6 +2536,8 @@ def _render_pipelines() -> tuple[str, str]:
                 "url": pr_info.get("url", ""),
                 "state": pr_info.get("state", "unknown"),
                 "number": pr_info.get("number"),
+                # Runs shows the review bot's line only where there is one to check.
+                "has_bots": pr_info.get("state") == "open" and bool(review_bots(ROOT, jira_id)),
             }
             if pr_info.get("tier2_pr"):
                 pr_summary["tier2_url"] = pr_info["tier2_pr"].get("url", "")

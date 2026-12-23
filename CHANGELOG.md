@@ -5,7 +5,7 @@ shows the entries you have not seen in a pop-up, and all of them under What's ne
 
 ## 2026-12-23: One button to clear the review bot's comments
 
-- **Fix comments** on a ticket's page works through the review bot's comments on the pull request: it fixes the test plan, updates the pull request, answers each comment, waits for the bot's next free review and repeats until nothing is open. Then it marks the pull request ready for people. It runs as you, you can close the page, and **Stop** ends it.
+- **Fix comments** on a ticket's page works through the review bot's comments on the pull request: it fixes the test plan, updates the pull request, answers each comment, waits for the bot's next free review and repeats until nothing is open. Then it marks the pull request ready for people. It runs as you, you can close the page, and **Stop** ends it. You find it on the ticket's page, and in **Runs** under the ticket's title.
 - A page left open tells you when QualityFlow was updated, with a button to reload.
 
 ## 2026-12-23: The review bot goes first, people after
