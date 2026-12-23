@@ -422,6 +422,22 @@ def test_design_docs_project_pushes_only_the_stp_there(env, captured_requests, m
     assert r.json()["pr"]["target_repo"] == "w8org/design-docs"
 
 
+def test_an_stps_pr_is_a_draft_where_a_review_bot_goes_first(env, captured_requests, monkeypatch):
+    """Only the STP's PR, and only for a project whose review loop marks it ready."""
+    for jid, waits in (("PUSH-7", True), ("PUSH-8", False)):
+        _seed_canonical(env, jid)
+        _seed_repos_yaml(ui.CONFIG, "example", primary="w8org/tests", design_docs="w8org/design-docs")
+        monkeypatch.setattr(ui, "_GITHUB_TOKEN", "")
+        monkeypatch.setattr(ui, "waits_for_bots", lambda root, key: waits)
+        captured_requests.clear()
+        r = client.post(f"/api/pipelines/{jid}/push-pr", headers=HDR,
+                        json={"github_token": TOKEN, "stp_folder": "sig-storage"})
+        assert r.status_code == 200, r.text
+        opened = {re.search(r"/repos/([^/]+/[^/]+)/pulls$", q.full_url).group(1): json.loads(q.data).get("draft")
+                  for q in captured_requests if q.full_url.endswith("/pulls") and q.data}
+        assert opened == {"w8org/design-docs": True if waits else None, "w8org/tests": None}
+
+
 def test_stp_naming_follows_the_feature():
     head = "Team Test plan\n\n## **Online VM snapshots - Quality Engineering Plan**\n"
     assert ui._stp_naming("PROJ-1", head) == ("online-vm-snapshots.md", "STP: Online VM snapshots (PROJ-1)")

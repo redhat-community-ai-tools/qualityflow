@@ -184,10 +184,19 @@ scenario_tiers:
 design-docs repo. Without it, bot comments are ignored everywhere. With it, the
 PR review loop and the dashboard's Pull PR comments also take the bot's line
 comments as reviewer notes, and the loop answers each of its threads: fixed,
-kept for the STD, or not changed and why. The bot's own reviews are not
-triggered and its API is not used, so its plan's limits do not matter here. A
-push makes most bots review again, so its findings alone are answered at most 3
-times per PR; a person's comment starts the count over.
+kept for the STD, or not changed and why.
+
+With `pr_autofix` on as well, people see the PR only when the bot is done with
+it: QualityFlow opens an STP's PR as a draft, and the loop marks it ready once
+the bot reviewed the latest commit and has no open comment. A bot on a free plan
+runs out of reviews (CodeRabbit: from one an hour, per person opening PRs), and
+does not come back by itself. The loop reads when the next one is free from the
+bot's own message, asks again then (`@coderabbitai review`), and does the same
+when the bot paused or skips drafts. After 10 rounds on the bot's findings alone,
+or three requests it did not react to, the PR is marked ready anyway and says so.
+A person can mark it ready at any time; the loop then lets go of it. The request
+and "available in N minutes" wording are CodeRabbit's; another bot is answered,
+but may need its own.
 
 ```yaml
 pr_review_bots: ["coderabbitai[bot]"]
@@ -822,7 +831,7 @@ can override them too, except that it can only turn `pii_sanitization`,
 | `pii_sanitization` | `true` | `true`: Run pii-sanitizer in document-formatter. `false`: Skip PII sanitization |
 | `repo_files_fetch` | `true` | `true`: project-resolver fetches the `repo_files` declared in `repositories.yaml` into `repo_rules`. `false`: Skip that step — `repo_rules` stays empty: the STP generator writes to QualityFlow's default wording rules instead of the team's own, and the STP/STD reviewers fall back to generic default rules (lower review confidence) |
 | `polarion_lint` | `false` | `true`: Every Python stub's `def test_*` line ends with `# noqa: PID001`, and the STD review checks it (`validate_std.py --polarion-lint`). For a tests repo that runs the RedHatQE flake8 PolarionIds plugin (`enable-extensions = PID` in `.flake8`), which reports PID001 on any test without `@pytest.mark.polarion("PROJ-<n>")`, `__test__ = False` stubs included. `false`: No noqa |
-| `pr_autofix` | `false` | `true`: `uv run pipeline_runner.py review-loop` may act on this team's QualityFlow PRs, but only on a PR a person labelled `qf-autofix`: it queues the review comments its owner, members and collaborators left since the last pull as reviewer notes (a review bot's too, when `project.yaml` lists it under `pr_review_bots`), runs `/refine-stp --address-findings`, commits the changed documents on the same PR branch (never a force push) and posts one summary comment. `false`: The loop skips the team's PRs; comments are handled by hand (Pull PR comments + Request changes on the dashboard, or `/fix-pr`) |
+| `pr_autofix` | `false` | `true`: `uv run pipeline_runner.py review-loop` may act on this team's QualityFlow PRs, but only on a PR a person labelled `qf-autofix`, or a draft waiting for the bots in `pr_review_bots`: it queues the review comments its owner, members and collaborators left since the last pull as reviewer notes (a review bot's too, when `project.yaml` lists it under `pr_review_bots`), runs `/refine-stp --address-findings`, commits the changed documents on the same PR branch (never a force push) and posts one summary comment. `false`: The loop skips the team's PRs; comments are handled by hand (Pull PR comments + Request changes on the dashboard, or `/fix-pr`) |
 
 ## Auto vs Tier Mode
 

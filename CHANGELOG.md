@@ -3,6 +3,12 @@
 What changed for the people who use QualityFlow, newest first. The dashboard
 shows the entries you have not seen in a pop-up, and all of them under What's new.
 
+## 2026-12-23: The review bot goes first, people after
+
+- For a team that turns it on, QualityFlow opens a test plan's pull request as a draft and works through the review bot's comments (CodeRabbit, for example). It marks the pull request ready when the bot has nothing open, so reviewers get a clean plan.
+- When the bot's free reviews run out, QualityFlow waits until the next one is free and asks again.
+- If the bot is still not satisfied after 10 rounds, or does not answer, the pull request goes to people anyway and says why.
+
 ## 2026-12-22: Shorter test plans, no tiers in them
 
 - A test plan (STP) no longer names a tier. The tier of each scenario, and the reason for it, is in its own document, **Scenario Tiers**, next to the STP on the ticket's page.

@@ -18,7 +18,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
@@ -275,6 +275,103 @@ def new_review_comments(get, repo: str, number: int, since: str = "",
             where = f" on {c['path']}:{c.get('line') or c.get('original_line') or ''}" if kind == "line" and c.get("path") else ""
             found.append((when, login, f"{text}\n(from the PR{where}: {c.get('html_url', '')})"))
     return sorted(found)
+
+
+# How a review bot says its hourly allowance is used up, e.g. "More included
+# reviews will be available in 59 minutes."
+_BOT_WAIT_RE = re.compile(r"available in ((?:\d+ (?:hour|minute|second)s?(?:,| and)? ?)+)")
+_BOT_ASK_MARKER = MARKER + "bot-review -->"
+_THREADS_QUERY = """query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
+pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved path line
+root:comments(first:1){nodes{author{login} body url}}
+last:comments(last:1){nodes{author{login} body createdAt}}}}}}}"""
+
+
+def _when(stamp: str) -> datetime:
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def bot_ask(bot: str) -> str:
+    """The comment that asks a review bot for a review."""
+    return "@%s review\n\n%s" % (bot.removesuffix("[bot]"), _BOT_ASK_MARKER)
+
+
+def bot_threads(api, repo: str, number: int, bot: str) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """The bot's unresolved threads on a PR: those where it has the last word,
+    shaped like new_review_comments, and the links of those someone answered.
+
+    ponytail: the first 100 threads; page through them if a PR collects more."""
+    owner, name = repo.split("/")
+    got = api("POST", API + "/graphql", {"query": _THREADS_QUERY, "variables": {
+        "owner": owner, "name": name, "number": int(number)}})
+    if got.get("errors") or not (got.get("data") or {}).get("repository"):
+        raise RuntimeError("GitHub did not return the review threads of %s PR %s: %s" % (repo, number, got.get("errors")))
+    slug, open_, answered = bot.removesuffix("[bot]"), [], []
+    for t in got["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]:
+        root, last = t["root"]["nodes"][0], t["last"]["nodes"][0]
+        text = bot_finding(root["body"])
+        if t["isResolved"] or (root.get("author") or {}).get("login") != slug or not text:
+            continue
+        if (last.get("author") or {}).get("login") != slug:
+            answered.append(root["url"])
+            continue
+        if last["body"] != root["body"] and bot_finding(last["body"]):
+            text += "\n\nIts latest answer in the thread: " + bot_finding(last["body"])
+        open_.append((last["createdAt"], bot, "%s\n(from the PR on %s:%s: %s)" % (
+            text, t.get("path") or "", t.get("line") or "", root["url"])))
+    return sorted(open_), answered
+
+
+def bot_review_state(api, repo: str, number: int, sha: str, bot: str, now: datetime) -> tuple[str, datetime | None]:
+    """Where the bot's review of commit `sha`, the PR's head, stands:
+    ("reviewed", None); ("wait", when to look again) while it reviews or its
+    allowance is used up; ("ask", None) when it has to be asked, because it
+    paused, skips drafts, or was out of reviews and has them again; ("silent",
+    None) when three requests got no reaction. Read from its check on the
+    commit, its reviews and its comments, so nothing has to be remembered."""
+    slug, base = bot.removesuffix("[bot]"), f"{API}/repos/{repo}"
+    get = lambda path: api("GET", base + path)  # noqa: E731
+    checks = [c for c in (get(f"/commits/{sha}/check-runs?per_page=100") or {}).get("check_runs") or []
+              if (c.get("app") or {}).get("slug") == slug]
+    check = max(checks, key=lambda c: c.get("started_at") or "", default={})
+    title = ((check.get("output") or {}).get("title") or "").lower()
+    if check.get("conclusion") == "success" and not re.search("limit|pause|skip", title):
+        return "reviewed", None
+    # Answering in a thread also makes a review: COMMENTED, with no text.
+    if any((r.get("user") or {}).get("login") == bot and r.get("commit_id") == sha
+           and (r.get("state") != "COMMENTED" or r.get("body")) for r in get(f"/pulls/{number}/reviews?per_page=100") or []):
+        return "reviewed", None
+    pushed = _when(get(f"/git/commits/{sha}")["committer"]["date"])
+    since = min(pushed, now - timedelta(hours=1))
+    limited, asks = None, []
+    for c in get(f"/issues/{number}/comments?per_page=100&since={since.astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}") or []:
+        body = c.get("body") or ""
+        if _BOT_ASK_MARKER in body and _when(c["created_at"]) >= pushed:
+            asks.append(_when(c["created_at"]))
+        m = _BOT_WAIT_RE.search(body) if (c.get("user") or {}).get("login") == bot else None
+        if m:
+            said = _when(c.get("updated_at") or c["created_at"])
+            left = {u + "s": int(n) for n, u in re.findall(r"(\d+) (hour|minute|second)", m.group(1))}
+            limited = max(limited or (said, said), (said, said + timedelta(**left) + timedelta(minutes=1)))
+    if limited and limited[1] > now:
+        return "wait", limited[1]
+    asks = [a for a in asks if not limited or a > limited[0]]
+    grace = timedelta(minutes=15)  # a review takes about five
+    if asks and max(asks) + grace > now:
+        return "wait", max(asks) + grace
+    if check and check.get("status") != "completed" and _when(check["started_at"]) + 2 * grace > now:
+        return "wait", now + grace / 3
+    if not check and not asks and pushed + grace / 3 > now:  # it starts on a push by itself
+        return "wait", pushed + grace / 3
+    return ("silent" if len(asks) >= 3 else "ask"), None
+
+
+def mark_ready(api, node_id: str) -> None:
+    """Take a PR out of draft (GitHub has no REST call for it)."""
+    got = api("POST", API + "/graphql", {"query": "mutation($id:ID!){markPullRequestReadyForReview(input:"
+                                         "{pullRequestId:$id}){pullRequest{isDraft}}}", "variables": {"id": node_id}})
+    if got.get("errors"):
+        raise RuntimeError("GitHub did not mark the PR ready for review: %s" % got["errors"])
 
 
 def repo_review_comments(get, repo: str, since: str, bots=()) -> list[dict]:

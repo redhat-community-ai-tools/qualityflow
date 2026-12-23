@@ -146,7 +146,7 @@ a person does on the dashboard: queues the comments as reviewer notes (Pull PR c
 top of the same PR branch (Push to PR) and posts one summary comment. It reads only comments from
 the repository's owner, its organization's members and its collaborators (anyone else's stay on the
 PR for a person) and, when `project.yaml` lists them under `pr_review_bots`, the team's review bots,
-whose threads it also answers (at most 3 passes on a bot's findings alone). It skips other bots and
+whose threads it also answers (at most 10 passes on a bot's findings alone). It skips other bots and
 its own comments, never processes a comment twice, and never
 force-pushes, merges, closes or relabels. It
 leaves a PR alone when its branch head is not a QualityFlow commit (someone pushed to it), when a
@@ -158,6 +158,15 @@ Run it where `outputs/` lives (the machine or volume the PRs were pushed from), 
 with the job's own `GH_TOKEN` (or `GITHUB_TOKEN`) plus the Jira and model runtime credentials the
 refine needs. A cron line, for example: `*/30 * * * * cd /path/to/qualityflow && uv run
 pipeline_runner.py review-loop`. Schedule passes further apart than a refine takes.
+
+**Review bot first, people after.** With `pr_review_bots` set too, QualityFlow opens an STP's PR as
+a draft, which needs no label. The loop fixes and answers what the bot finds, asks for a new review
+when the bot paused or its free reviews are back, and marks the PR ready when the bot has nothing
+open. To let one command see it through, waiting as long as it takes:
+
+```bash
+uv run pipeline_runner.py review-loop --until-ready
+```
 
 ## Quick Start
 
