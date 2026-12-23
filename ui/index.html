@@ -5292,8 +5292,12 @@ EOF</code></pre>
                 '<span class="text-qf-muted/70">·</span>' +
                 '<button onclick="pullPrComments(\'' + escapeHtml(jiraId) + '\')" class="text-qf-accent hover:underline">Pull PR comments</button>' +
                 '<span id="prReviewers"></span></div>' +
+                '<div id="prBots" class="mt-1 text-xs text-qf-muted"></div>' +
                 '</div>';
-            setTimeout(function() { _loadPrReviewers(jiraId); }, 0);
+            setTimeout(function() {
+                _loadPrReviewers(jiraId);
+                if (prInfo.state === 'open' && (detail.review_bots || []).length) _loadPrBots(jiraId);
+            }, 0);
         }
 
         // Jira ticket info card
@@ -7424,7 +7428,9 @@ EOF</code></pre>
                 showToast('PR #' + (result.pr.number || '') + ' updated with the current documents', 'success');
                 showPipelineDetail(jiraId);
             } else if (result.pr && result.pr.url) {
-                showToast('PR #' + (result.pr.number || '') + ' created successfully', 'success');
+                showToast('PR #' + (result.pr.number || '') + (result.pr.draft
+                    ? ' opened as a draft: the review bot goes first, then Ask for review brings in people'
+                    : ' created successfully'), 'success');
                 // Replace button with PR link
                 var actionsEl = document.getElementById('contentActions');
                 var prLink =
@@ -7826,8 +7832,66 @@ EOF</code></pre>
         } catch (_) { /* the row keeps its two actions */ }
     }
 
-    async function askForReview(jiraId) {
-        if (!_confirmOtherTeam(jiraId, 'Ask for review on it')) return;
+    // The team's review bots (pr_review_bots): people are asked once they are done.
+    function _prCheck(jiraId) {
+        return api('/api/pipelines/' + encodeURIComponent(jiraId) + '/pr-check', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ github_token: _lsGet('qf_github_token') || '' })
+        });
+    }
+
+    function _botText(b) {
+        var n = b.open.length;
+        var open = n ? n + ' open comment' + (n !== 1 ? 's' : '') : '';
+        var step = b.step === 'ask' ? 'has not reviewed the latest version'
+            : b.step === 'wait' ? 'is reviewing or out of free reviews, look again at ' +
+                new Date(b.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : b.step === 'silent' ? 'did not answer three review requests'
+            : n ? '' : 'is done, nothing open';
+        return b.name + (step ? ' ' + step : '') + (open ? (step ? ', and has ' : ' has ') + open : '');
+    }
+
+    async function _loadPrBots(jiraId) {
+        var el = document.getElementById('prBots');
+        if (!el) return;
+        try {
+            var c = await _prCheck(jiraId);
+            setHtml(el, c.bots.map(function(b) {
+                return '<span class="' + (b.step === 'reviewed' && !b.open.length ? 'text-qf-green' : 'text-qf-yellow') + '">' +
+                    escapeHtml(_botText(b)) + '</span>';
+            }).join(' · ') + (c.bots.some(function(b) { return b.step === 'ask'; })
+                ? ' <button onclick="askReviewBots(\'' + escapeHtml(jiraId) + '\')" class="text-qf-accent hover:underline">Ask it to review</button>' : ''));
+        } catch (e) { setHtml(el, 'Could not check the review bot: ' + escapeHtml(e.message)); }
+    }
+
+    async function askReviewBots(jiraId) {
+        try {
+            var r = await api('/api/pipelines/' + encodeURIComponent(jiraId) + '/ask-bots', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ github_token: _lsGet('qf_github_token') || '' })
+            });
+            showToast(r.asked.length ? 'Asked ' + r.asked.join(', ') + ' for a review' : 'Nothing to ask right now', 'success');
+            _loadPrBots(jiraId);
+        } catch (e) { showToast('Could not ask for the review: ' + e.message, 'error'); }
+    }
+
+    async function askForReview(jiraId, anyway) {
+        if (!anyway && !_confirmOtherTeam(jiraId, 'Ask for review on it')) return;
+        if (!anyway) {
+            var check = null;
+            try { check = await _prCheck(jiraId); } catch (_) { /* a failed check never blocks asking people */ }
+            if (check && !check.ready) {
+                _showStyledConfirm({
+                    title: 'The review bot is not done yet',
+                    message: check.bots.filter(function(b) { return b.step !== 'reviewed' || b.open.length; }).map(_botText).join('. ') +
+                        '.' + (check.bots.some(function(b) { return b.open.length; })
+                            ? ' To handle its comments first: Pull PR comments, then Request changes on the STP, then Update PR.' : ''),
+                    confirmLabel: 'Ask people anyway',
+                    onConfirm: function() { askForReview(jiraId, true); }
+                });
+                return;
+            }
+        }
         var r = {};
         try { r = await api('/api/pipelines/' + encodeURIComponent(jiraId) + '/reviewers'); } catch (_) {}
         var sugg = (r.suggested || []).filter(function(p) { return (r.requested || []).indexOf(p.github) < 0; });

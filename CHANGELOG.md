@@ -5,7 +5,9 @@ shows the entries you have not seen in a pop-up, and all of them under What's ne
 
 ## 2026-12-23: The review bot goes first, people after
 
-- For a team that turns it on, QualityFlow opens a test plan's pull request as a draft and works through the review bot's comments (CodeRabbit, for example). It marks the pull request ready when the bot has nothing open, so reviewers get a clean plan.
+- **Ask for review** now checks the team's review bot first. If it still has open comments or has not reviewed the latest version, a window says so, and you choose: handle them first, or ask people anyway. The ticket's page shows the same, with a button to ask the bot for its review. On the command line: `pipeline_runner.py pr-check <ticket>`.
+- **Update PR** also answers the bot's comments on the pull request: what was fixed, or why not.
+- For a team with a review bot, QualityFlow opens a test plan's pull request as a draft, so reviewers get it once the bot (CodeRabbit, for example) has nothing open. A team can let QualityFlow work through the bot's comments by itself.
 - When the bot's free reviews run out, QualityFlow waits until the next one is free and asks again.
 - If the bot is still not satisfied after 10 rounds, or does not answer, the pull request goes to people anyway and says why.
 

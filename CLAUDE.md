@@ -159,7 +159,10 @@ uv run pipeline_runner.py review-loop [--label qf-autofix] [--max 2] [--dry-run]
     is answered (at most 10 passes on bot findings alone). With such bots an
     STP's PR opens as a draft and is marked ready once they reviewed its
     latest commit and have nothing open; a bot out of free reviews is asked
-    again when it has one (`--until-ready` waits for it). Off unless
+    again when it has one (`--until-ready` waits for it). `--ticket <JIRA_ID>` runs it for one
+    ticket on a person's word, with no toggle or label; `pr-check <JIRA_ID>`
+    only says what the bots left, as the dashboard's Ask for review does
+    before it asks people (a warning, never a block). Otherwise off unless
     the team's pr_autofix toggle is true AND a person labelled the PR
     qf-autofix (or it is such a draft). Never force-pushes, merges, closes or relabels; skips a PR
     whose branch head is not a QualityFlow commit. Schedule it like watch,

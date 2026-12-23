@@ -57,9 +57,9 @@ def review_bots(root, issue):
 
 def waits_for_bots(root, issue):
     """Whether a new STP PR stays a draft until the project's review bots have
-    nothing left to say: only where the PR loop runs (`pr_autofix`), since the
-    loop is what marks it ready."""
-    return bool(feature_toggles(root, issue).get("pr_autofix") and review_bots(root, issue))
+    nothing left to say. The review loop marks it ready, or a person does:
+    Ask for review on the dashboard, `pipeline_runner.py pr-check --ready`."""
+    return bool(review_bots(root, issue))
 
 
 def default_model(policy, phase, runtime):

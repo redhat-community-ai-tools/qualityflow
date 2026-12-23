@@ -423,7 +423,7 @@ def test_design_docs_project_pushes_only_the_stp_there(env, captured_requests, m
 
 
 def test_an_stps_pr_is_a_draft_where_a_review_bot_goes_first(env, captured_requests, monkeypatch):
-    """Only the STP's PR, and only for a project whose review loop marks it ready."""
+    """Only the STP's PR, and only for a project that lists a review bot."""
     for jid, waits in (("PUSH-7", True), ("PUSH-8", False)):
         _seed_canonical(env, jid)
         _seed_repos_yaml(ui.CONFIG, "example", primary="w8org/tests", design_docs="w8org/design-docs")
@@ -899,6 +899,73 @@ def test_request_review_validates_and_asks_github(env, captured_requests, monkey
     assert r.status_code == 200, r.text
     sent = [json.loads(q.data) for q in captured_requests if q.full_url.endswith("/requested_reviewers")]
     assert sent == [{"reviewers": ["alice", "bob"]}]
+
+
+def test_the_review_bot_is_checked_before_people_are_asked(env, monkeypatch):
+    """pr-check reports, ask-bots asks only a bot that owes a review, Ask for
+    review takes the waiting draft out of draft."""
+    jid, bot = "NOTE-4", "coderabbitai[bot]"
+    monkeypatch.setattr(ui, "_GITHUB_TOKEN", "")
+    monkeypatch.setattr(ui, "review_bots", lambda root, key: (bot,))
+    ui._write_pr_info(jid, {"url": "https://github.com/o/d/pull/4", "number": 4, "target_repo": "o/d", "draft": True})
+    check = {"app": {"slug": "coderabbitai"}, "status": "completed", "conclusion": "skipped", "output": {"title": "Review skipped"}}
+    link = "https://github.com/o/d/pull/4#discussion_r7"
+    threads, writes = [], []
+
+    def github(method, url, token, data=None):
+        assert token == TOKEN
+        if url.endswith("/graphql") and "mutation" not in data["query"]:
+            return {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": threads}}}}}
+        if method == "POST":
+            writes.append((url.rsplit("/", 1)[1], data))
+            return {}
+        if url.endswith("/pulls/4"):
+            return {"state": "open", "draft": True, "node_id": "N", "head": {"sha": "a" * 40}}
+        if "/check-runs" in url:
+            return {"check_runs": [check]}
+        return {"committer": {"date": "2026-10-01T10:00:00Z"}} if "/git/commits/" in url else []
+    monkeypatch.setattr(ui, "_github_api", github)
+    post = lambda path, **body: client.post(f"/api/pipelines/{jid}/{path}", headers=HDR, json=body)  # noqa: E731
+
+    assert post("pr-check").status_code == 400  # no token
+    left = post("pr-check", github_token=TOKEN).json()
+    assert left["ready"] is False and left["bots"][0]["step"] == "ask" and writes == []
+    assert post("ask-bots", github_token=TOKEN).json() == {"asked": ["coderabbitai"]}
+    assert writes.pop()[1]["body"].startswith("@coderabbitai review")
+
+    check.update(conclusion="success", output={"title": "Finished"})
+    threads.append({"isResolved": False, "path": "x.md", "line": 1,
+                    "root": {"nodes": [{"author": {"login": "coderabbitai"}, "body": "Say why.", "url": link}]},
+                    "last": {"nodes": [{"author": {"login": "coderabbitai"}, "body": "Say why.", "createdAt": "2026-10-01T10:05:00Z"}]}})
+    left = post("pr-check", github_token=TOKEN).json()
+    assert left["ready"] is False and "Say why." in left["bots"][0]["open"][0]
+    assert post("ask-bots", github_token=TOKEN).json() == {"asked": []} and writes == []
+
+    assert post("request-review", github_token=TOKEN, reviewers=["alice"]).status_code == 200
+    assert [w[0] for w in writes] == ["requested_reviewers", "graphql"]  # asked, then out of draft
+
+
+def test_update_pr_answers_the_review_bot(env, captured_requests, monkeypatch):
+    jid, bot = "PUSH-9", "coderabbitai[bot]"
+    _seed_canonical(env, jid)
+    _seed_repos_yaml(ui.CONFIG, "example", primary="w8org/tests", design_docs="w8org/design-docs")
+    monkeypatch.setattr(ui, "_GITHUB_TOKEN", "")
+    monkeypatch.setattr(ui, "review_bots", lambda root, key: (bot,))
+    monkeypatch.setattr(ui, "waits_for_bots", lambda root, key: True)
+    push = lambda: client.post(f"/api/pipelines/{jid}/push-pr", headers=HDR,  # noqa: E731
+                               json={"github_token": TOKEN, "stp_folder": "sig-storage"})
+    assert push().status_code == 200
+    link = "https://github.com/w8org/design-docs/pull/1#discussion_r7"
+    monkeypatch.setattr(ui.qf_pr, "bot_threads", lambda *a: ([("t", bot, f"Say why.\n(from the PR on x.md:1: {link})")], []))
+    file = ui.OUTPUTS / jid / "reviews" / f"{jid}_pr_replies.yaml"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(yaml.safe_dump({"replies": [{"url": link, "reply": "Fixed: it says why."}, {"url": link + "1", "reply": "not asked"}]}))
+    captured_requests.clear()
+    r = push()
+    assert r.status_code == 200 and r.json()["status"] == "updated", r.text
+    [said] = [q for q in captured_requests if q.full_url.endswith("/replies")]
+    assert "/pulls/1/comments/7/" in said.full_url and "Fixed: it says why." in json.loads(said.data)["body"]
+    assert not file.exists()
 
 
 def test_unverified_tests_are_not_pushed_but_the_stp_is(env, captured_requests, monkeypatch):

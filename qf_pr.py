@@ -281,6 +281,7 @@ def new_review_comments(get, repo: str, number: int, since: str = "",
 # reviews will be available in 59 minutes."
 _BOT_WAIT_RE = re.compile(r"available in ((?:\d+ (?:hour|minute|second)s?(?:,| and)? ?)+)")
 _BOT_ASK_MARKER = MARKER + "bot-review -->"
+LOOP_MARKER = MARKER + "review-loop -->"  # on every comment QualityFlow posts itself
 _THREADS_QUERY = """query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
 pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved path line
 root:comments(first:1){nodes{author{login} body url}}
@@ -364,6 +365,41 @@ def bot_review_state(api, repo: str, number: int, sha: str, bot: str, now: datet
     if not check and not asks and pushed + grace / 3 > now:  # it starts on a push by itself
         return "wait", pushed + grace / 3
     return ("silent" if len(asks) >= 3 else "ask"), None
+
+
+def bots_left(api, repo: str, number: int, bots, now: datetime) -> dict:
+    """What a PR still waits for from the team's review bots: `ready` when each
+    reviewed the latest commit and has no open thread. Read-only. Behind the
+    dashboard's Ask for review and `pipeline_runner.py pr-check`."""
+    pr = api("GET", f"{API}/repos/{repo}/pulls/{number}")
+    left = []
+    for b in bots:
+        step, until = bot_review_state(api, repo, number, pr["head"]["sha"], b, now)
+        threads, _ = bot_threads(api, repo, number, b)
+        left.append({"bot": b, "name": b.removesuffix("[bot]"), "step": step,
+                     "until": until.isoformat() if until else None, "open": [text for _, _, text in threads]})
+    return {"url": pr.get("html_url"), "state": pr.get("state"), "draft": bool(pr.get("draft")),
+            "node_id": pr.get("node_id"), "bots": left,
+            "ready": all(b["step"] == "reviewed" and not b["open"] for b in left)}
+
+
+def reply_in_threads(api, repo: str, number: int, replies, asked: str, marker: str, clean=str) -> tuple[int, list[str]]:
+    """Post the refine's answers ([{url, reply}]) in their threads, only those
+    whose link is in `asked`, the bot comments it was given. Returns how many
+    were posted, and what went wrong with the others."""
+    sent, errors = set(), []
+    for row in replies if isinstance(replies, list) else []:
+        url, reply = (str(row.get(k) or "").strip() for k in ("url", "reply")) if isinstance(row, dict) else ("", "")
+        m = re.search(r"#discussion_r(\d+)$", url)
+        if not (m and reply) or url in sent or url + ")" not in asked:
+            continue
+        try:
+            api("POST", f"{API}/repos/{repo}/pulls/{number}/comments/{m.group(1)}/replies",
+                {"body": "%s\n%s" % (marker, clean(reply)[:1000].replace("@", ""))})
+            sent.add(url)
+        except RuntimeError as e:  # a deleted thread must not stop the rest
+            errors.append("no reply on %s: %s" % (url, clean(str(e))[:200]))
+    return len(sent), errors
 
 
 def mark_ready(api, node_id: str) -> None:
