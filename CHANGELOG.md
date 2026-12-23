@@ -3,6 +3,11 @@
 What changed for the people who use QualityFlow, newest first. The dashboard
 shows the entries you have not seen in a pop-up, and all of them under What's new.
 
+## 2026-12-23: One button to clear the review bot's comments
+
+- **Fix comments** on a ticket's page works through the review bot's comments on the pull request: it fixes the test plan, updates the pull request, answers each comment, waits for the bot's next free review and repeats until nothing is open. Then it marks the pull request ready for people. It runs as you, you can close the page, and **Stop** ends it.
+- A page left open tells you when QualityFlow was updated, with a button to reload.
+
 ## 2026-12-23: The review bot goes first, people after
 
 - **Ask for review** now checks the team's review bot first. If it still has open comments or has not reviewed the latest version, a window says so, and you choose: handle them first, or ask people anyway. The ticket's page shows the same, with a button to ask the bot for its review. On the command line: `pipeline_runner.py pr-check <ticket>`.
