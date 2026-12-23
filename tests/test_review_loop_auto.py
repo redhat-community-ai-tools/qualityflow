@@ -37,7 +37,7 @@ import qf_pr  # noqa: E402
 
 TOKEN = "ghp_loopSENTINEL000000000000000000000000"
 KEY, REPO, NUMBER, BRANCH = "PROJ-1", "my-org/design-docs", 4, "qualityflow/proj-1"
-DOC = "stps/sig-x/PROJ-1.md"
+DOC = "stps/sig-x/online-vm-snapshots.md"  # named after the feature, as Push to PR does
 HEAD = "a" * 40
 API = "https://api.github.com/repos/" + REPO
 
@@ -497,6 +497,36 @@ def test_one_request_per_repo_and_pass(draft, monkeypatch, capsys):
     monkeypatch.setattr(urllib.request, "urlopen", two)
     assert len(_pass(draft)) == 2 and len(draft.said) == 1  # they share one allowance
     assert "PROJ-2: coderabbitai[bot] is busy with another PR" in capsys.readouterr().out
+
+
+def test_a_named_ticket_needs_no_toggle_or_label(draft):
+    (draft.cfg / "projects" / "example" / "project.yaml").write_text(yaml.safe_dump({"pr_review_bots": [BOT]}))
+    draft.check = {"conclusion": "success", "output": {"title": "Finished"}}
+    draft.gh.pr["draft"] = False
+    _pass(draft)
+    assert draft.said == []  # the toggle is off
+    assert pipeline_runner.review_loop("qf-autofix", 2, ticket=KEY) == 0
+    assert "has no open comments" in draft.said[0]
+    with pytest.raises(RuntimeError, match="PROJ-9"):
+        pipeline_runner.review_loop("qf-autofix", 2, ticket="PROJ-9")
+
+
+def test_pr_check_says_what_the_bot_left(draft, capsys):
+    def check(*flags):
+        with pytest.raises(SystemExit) as done:
+            pipeline_runner.main(["pr-check", KEY, *flags])
+        return done.value.code, capsys.readouterr().out
+    draft.check = {"conclusion": "skipped", "output": {"title": "Review skipped: draft"}}
+    code, out = check()
+    assert code == 1 and "has not reviewed the latest version" in out and draft.said == []
+    check("--ask")
+    assert draft.said[0].startswith("@coderabbitai review")
+    draft.check = {"conclusion": "success", "output": {"title": "Finished"}}
+    draft.threads = [_thread("coderabbitai")]
+    code, out = check("--ready")
+    assert code == 1 and "1 open comment(s)" in out and THREAD in out and draft.ready == []
+    draft.threads = [_thread("qe")]
+    assert check("--ready")[0] == 0 and draft.ready == ["PR_1"]
 
 
 # --- leaving a PR alone --------------------------------------------------------

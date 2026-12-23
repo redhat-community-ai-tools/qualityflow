@@ -159,13 +159,16 @@ with the job's own `GH_TOKEN` (or `GITHUB_TOKEN`) plus the Jira and model runtim
 refine needs. A cron line, for example: `*/30 * * * * cd /path/to/qualityflow && uv run
 pipeline_runner.py review-loop`. Schedule passes further apart than a refine takes.
 
-**Review bot first, people after.** With `pr_review_bots` set too, QualityFlow opens an STP's PR as
-a draft, which needs no label. The loop fixes and answers what the bot finds, asks for a new review
+**Review bot first, people after.** With `pr_review_bots` set, QualityFlow opens an STP's PR as
+a draft. On the dashboard, the ticket's page shows what the bot left, and Ask for review warns while it
+is not done (you can go ahead anyway). `uv run pipeline_runner.py pr-check PROJ-123` says the same on the
+command line (`--ask` requests the review the bot owes, `--ready` marks the PR ready when it is done).
+With `pr_autofix` on too, the loop does it all, with no label needed: it fixes and answers what the bot finds, asks for a new review
 when the bot paused or its free reviews are back, and marks the PR ready when the bot has nothing
-open. To let one command see it through, waiting as long as it takes:
+open. To let one command see it through, waiting as long as it takes (with `--ticket`, only that ticket, whatever the toggle says):
 
 ```bash
-uv run pipeline_runner.py review-loop --until-ready
+uv run pipeline_runner.py review-loop --until-ready --ticket PROJ-123
 ```
 
 ## Quick Start

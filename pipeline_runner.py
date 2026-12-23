@@ -1647,7 +1647,7 @@ def _run_ticket(key, label, phase, model, push, api_key, runtime=None):
 # `watch`; it works on the outputs/ tree QualityFlow opened the PRs from
 # (outputs/<ticket>/state/pr_info.yaml), with the job's own credentials.
 _AUTOFIX_TOGGLE = "pr_autofix"
-_LOOP_MARKER = qf_pr.MARKER + "review-loop -->"
+_LOOP_MARKER = qf_pr.LOOP_MARKER
 # A push makes the bot review again, so its findings alone get this many passes
 # on one PR before a person gets it as it is. A person's comment starts the
 # count over.
@@ -1664,11 +1664,11 @@ class _Skip(Exception):
 
 def _local_doc(key, path):
     """Where a document on the PR lives in outputs/<key>/: the inverse of the
-    paths Push to PR writes (stps/<folder>/<key>.md in a design-docs repo,
+    paths Push to PR writes (stps/<folder>/<feature>.md in a design-docs repo,
     docs/qualityflow/<key>/{stp,std,reviews}/... otherwise). None for
     anything else, such as generated tests."""
     out = _outputs_dir() / key
-    if re.fullmatch(r"stps/[^/]+/%s\.md" % re.escape(key), path):
+    if re.fullmatch(r"stps/[^/]+/[^/]+\.md", path):  # the only one on its PR, named after the feature
         return out / "stp" / ("%s_test_plan.md" % key)
     m = re.fullmatch(r"docs/qualityflow/%s/(stp|std|reviews)/([^/]+)" % re.escape(key), path)
     return out / m.group(1) / m.group(2) if m else None
@@ -1682,11 +1682,12 @@ class _Bot(Exception):
         self.step, self.bot, self.pr, self.until, self.answered = step, bot, pr, until, answered
 
 
-def _review_plan(key, info, label, token):
+def _review_plan(key, info, label, token, named=False):
     """What the loop would do for one recorded PR, or _Skip saying why not.
+    `named`: a person asked for this ticket, which stands in for the toggle and the label.
     Local checks first, so a PR it may not touch costs no GitHub call."""
     out = _outputs_dir() / key
-    if not feature_toggles(ROOT, key).get(_AUTOFIX_TOGGLE):
+    if not named and not feature_toggles(ROOT, key).get(_AUTOFIX_TOGGLE):
         raise _Skip("%s is off for its project" % _AUTOFIX_TOGGLE)
     if not (out / "stp" / ("%s_test_plan.md" % key)).exists():
         raise _Skip("no STP in outputs/%s/stp/" % key)
@@ -1702,7 +1703,7 @@ def _review_plan(key, info, label, token):
         raise _Skip("the PR is %s" % ("merged" if pr.get("merged_at") else pr.get("state")))
     # A draft QualityFlow opened to wait for the bots is the loop's until it is ready.
     held = bool(info.get("draft") and pr.get("draft"))
-    if not held and label not in [l.get("name") for l in pr.get("labels") or []]:
+    if not (held or named) and label not in [l.get("name") for l in pr.get("labels") or []]:
         raise _Skip("no %s label on the PR" % label)
     head = pr.get("head") or {}
     head_repo = (head.get("repo") or {}).get("full_name")
@@ -1784,21 +1785,11 @@ def _reply_to_bots(key, info, plan, token):
     f = _outputs_dir() / key / "reviews" / ("%s_pr_replies.yaml" % key)
     rows = qf_pr.read_yaml(f).get("replies")
     asked = "\n".join(text for _, login, text in plan["comments"] if login in plan["bots"])
-    sent = set()
-    for row in rows if isinstance(rows, list) else []:
-        url, reply = (str(row.get(k) or "").strip() for k in ("url", "reply")) if isinstance(row, dict) else ("", "")
-        m = re.search(r"#discussion_r(\d+)$", url)
-        if not (m and reply) or url in sent or url + ")" not in asked:
-            continue
-        sent.add(url)
-        try:
-            qf_pr.github_api("POST", "%s/repos/%s/pulls/%s/comments/%s/replies" % (
-                qf_pr.API, info["target_repo"], info["number"], m.group(1)), token,
-                {"body": "%s\n%s" % (_LOOP_MARKER, _redact_secrets(reply)[:1000].replace("@", ""))})
-        except RuntimeError as e:  # a deleted thread must not fail the pass
-            sent.discard(url)
-            print("%s: no reply on %s: %s" % (key, url, _redact_secrets(str(e))[:200]), file=sys.stderr)
-    return len(sent)
+    n, errors = qf_pr.reply_in_threads(lambda method, url, data=None: qf_pr.github_api(method, url, token, data),
+                                       info["target_repo"], info["number"], rows, asked, _LOOP_MARKER, _redact_secrets)
+    for e in errors:
+        print("%s: %s" % (key, e), file=sys.stderr)
+    return n
 
 
 def _address(key, info, plan, model, runtime, token):
@@ -1889,7 +1880,7 @@ def _address(key, info, plan, model, runtime, token):
     return True
 
 
-def review_loop(label, limit, model="", runtime=None, dry_run=False, waits=None):
+def review_loop(label, limit, model="", runtime=None, dry_run=False, waits=None, ticket=""):
     """One pass of the PR review loop. For each open PR QualityFlow opened
     (recorded in outputs/<ticket>/state/pr_info.yaml, branch
     qualityflow/<ticket>) whose project turned the pr_autofix toggle on and
@@ -1904,7 +1895,8 @@ def review_loop(label, limit, model="", runtime=None, dry_run=False, waits=None)
     When a bot is out of free reviews, a later pass asks again once the time
     it named has come; one request per repo and pass, as PRs opened by one
     account share the allowance. `waits` (a list) collects when each PR that
-    is not done should be looked at again. Refines
+    is not done should be looked at again. `ticket`: only that one, with no
+    toggle or label needed, since a person named it. Refines
     at most `limit` PRs. Never force-pushes, merges, closes or relabels.
     Returns the number of PRs a person has to look at.
 
@@ -1918,7 +1910,10 @@ def review_loop(label, limit, model="", runtime=None, dry_run=False, waits=None)
     waits = [] if waits is None else waits
     spent = {}  # repo -> when its bot can review again, or None when asked in this pass
     soon = lambda: datetime.now(timezone.utc) + timedelta(minutes=5)  # noqa: E731
-    for info_file in sorted(_outputs_dir().glob("*/state/pr_info.yaml")):
+    found = sorted(_outputs_dir().glob("%s/state/pr_info.yaml" % (ticket or "*")))
+    if ticket and not found:
+        raise RuntimeError("no pull request recorded for %s in outputs/: push it first" % ticket)
+    for info_file in found:
         if acted >= limit:
             waits.append(soon())
             print("--max %d reached; the rest wait for the next pass" % limit)
@@ -1928,7 +1923,7 @@ def review_loop(label, limit, model="", runtime=None, dry_run=False, waits=None)
         if not (info.get("target_repo") and info.get("number") and info.get("branch") == "qualityflow/" + key.lower()):
             continue  # not a PR QualityFlow opened
         try:
-            plan = _review_plan(key, info, label, token)
+            plan = _review_plan(key, info, label, token, named=bool(ticket))
         except _Skip as s:
             print("%s: skip: %s" % (key, s))
             continue
@@ -1971,6 +1966,44 @@ def review_loop(label, limit, model="", runtime=None, dry_run=False, waits=None)
             failed += 1
             print("%s: %s" % (key, _redact_secrets(str(e))), file=sys.stderr)
     return failed
+
+
+def pr_check(key, ask=False, ready=False):
+    """Print what the ticket's PR still waits for from the team's review bots:
+    the dashboard's check before Ask for review. `ask` requests the review a
+    bot still owes; `ready` takes the PR out of draft, only when nothing is
+    left. Returns whether nothing is left."""
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or os.environ.get("GITHUB_PERSONAL_ACCESS_TOKEN")
+    if not token:
+        raise RuntimeError("pr-check needs GH_TOKEN (or GITHUB_TOKEN) in its environment")
+    info = qf_pr.read_yaml(_outputs_dir() / key / "state" / "pr_info.yaml")
+    if not (info.get("target_repo") and info.get("number")):
+        raise RuntimeError("no pull request recorded for %s in outputs/: push it first" % key)
+    api = lambda method, url, data=None: qf_pr.github_api(method, url, token, data)  # noqa: E731
+    left = qf_pr.bots_left(api, info["target_repo"], info["number"], review_bots(ROOT, key), datetime.now(timezone.utc))
+    print("%s: %s%s" % (key, left["url"], " (draft)" if left["draft"] else ""))
+    if left["state"] != "open":
+        raise RuntimeError("the PR is %s" % left["state"])
+    if not left["bots"]:
+        print("  no pr_review_bots in the project's config: nothing to wait for")
+    for b in left["bots"]:
+        print("  %s: %s, %d open comment(s)" % (b["name"], {
+            "reviewed": "reviewed the latest version", "ask": "has not reviewed the latest version (--ask requests it)",
+            "wait": "busy or out of free reviews until %s" % (b["until"] and datetime.fromisoformat(b["until"]).astimezone().strftime("%H:%M")),
+            "silent": "did not answer three requests"}[b["step"]], len(b["open"])))
+        for text in b["open"]:
+            print("    - %s %s" % (text.splitlines()[0][:100], text.splitlines()[-1]))
+        if ask and b["step"] == "ask":
+            api("POST", "%s/repos/%s/issues/%s/comments" % (qf_pr.API, info["target_repo"], info["number"]),
+                {"body": qf_pr.bot_ask(b["bot"])})
+            print("    asked %s for a review" % b["name"])
+    if ready and left["draft"]:
+        if left["ready"]:
+            qf_pr.mark_ready(api, left["node_id"])
+            print("  marked ready for review")
+        else:
+            print("  still a draft: not marked ready while a bot is not done (`gh pr ready` does it anyway)")
+    return left["ready"]
 
 
 def main(argv):
@@ -2039,8 +2072,15 @@ def main(argv):
                    help="CLI to run the refine with (default: $QF_RUNNER_DEFAULT_RUNTIME or codex)")
     r.add_argument("--until-ready", action="store_true",
                    help="keep going until no PR waits for a review bot, sleeping until its next free review")
+    r.add_argument("--ticket", default="", metavar="JIRA_ID",
+                   help="only this ticket's PR, now: needs neither the pr_autofix toggle nor the label")
     r.add_argument("--dry-run", action="store_true",
                    help="print what each PR would get; no GitHub writes, no runs, no files changed")
+    k = sub.add_parser("pr-check", help="what a ticket's PR still waits for from the team's review bots; "
+                       "exit 0 when they are done, so people can be asked")
+    k.add_argument("jira_id")
+    k.add_argument("--ask", action="store_true", help="ask a bot for the review it still owes")
+    k.add_argument("--ready", action="store_true", help="take the PR out of draft, if the bots are done")
     args = ap.parse_args(argv)
     api_key = os.environ.get("QUALITYFLOW_API_KEY", "")
 
@@ -2065,13 +2105,20 @@ def main(argv):
         for row in rows:
             print(json.dumps(row, ensure_ascii=False))
         sys.exit(0)
+    if args.op == "pr-check":
+        try:
+            done = pr_check(args.jira_id, args.ask, args.ready)
+        except Exception as e:
+            print("error: %s" % _redact_secrets(str(e)), file=sys.stderr)
+            sys.exit(1)
+        sys.exit(0 if done else 1)
     if args.op == "review-loop":
         try:
             misses = 0  # passes in a row where GitHub failed: a blip must not end a night's wait
             while True:
                 waits = []
                 failed = review_loop(args.label, args.max, model=args.model, runtime=args.runtime,
-                                     dry_run=args.dry_run, waits=waits)
+                                     dry_run=args.dry_run, waits=waits, ticket=args.ticket)
                 misses = misses + 1 if failed and not waits else 0
                 if misses and misses < 4:
                     waits.append(datetime.now(timezone.utc) + timedelta(minutes=5))

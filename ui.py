@@ -2666,6 +2666,7 @@ def get_pipeline(jira_id: str):
     pr_info = _read_pr_info(jira_id)
     if pr_info:
         state["pr"] = _refresh_pr_state(jira_id, pr_info)
+        state["review_bots"] = [b.removesuffix("[bot]") for b in review_bots(ROOT, jira_id)]
 
     # Same enrichments the list endpoint carries — the detail view renders
     # caveat/auto-approval chips and rich phase output from THIS payload.
@@ -8349,10 +8350,59 @@ def get_pr_reviewers(jira_id: str):
             "suggested": suggested}
 
 
+async def _pr_bots_request(jira_id: str, request: Request, x_api_key: str):
+    """(body, GitHub call as the caller, repo, PR number, bots) for the two endpoints below."""
+    await _check_identity(request, x_api_key, jira_id)
+    try:
+        body = (await request.json()) or {}
+    except Exception:
+        body = {}
+    repo, number = _pr_target(jira_id)
+    token = str(body.get("github_token") or "").strip() or ("" if _members_isolated() else _GITHUB_TOKEN)
+    if not token:
+        raise HTTPException(400, "Paste your GitHub token in Settings first.")
+    return body, (lambda method, url, data=None: _github_api(method, url, token, data)), repo, number, review_bots(ROOT, jira_id)
+
+
+@app.post("/api/pipelines/{jira_id}/pr-check")
+async def check_pr_bots(jira_id: str, request: Request, x_api_key: str = Header(default="")):
+    """What the ticket's PR still waits for from the team's review bots
+    (`pr_review_bots`): the page shows it, and Ask for review warns on it.
+    Reads only; a POST because the caller's GitHub token is in the body."""
+    _, api, repo, number, bots = await _pr_bots_request(jira_id, request, x_api_key)
+    if not bots:
+        return {"ready": True, "bots": []}
+    try:
+        return await asyncio.to_thread(qf_pr.bots_left, api, repo, number, bots, datetime.now(timezone.utc))
+    except RuntimeError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.post("/api/pipelines/{jira_id}/ask-bots")
+async def ask_pr_bots(jira_id: str, request: Request, x_api_key: str = Header(default="")):
+    """Ask each review bot that still owes the PR a review for it. One that is
+    reviewing or out of free reviews is not asked: that would be wasted."""
+    _check_rate_limit(request)
+    body, api, repo, number, bots = await _pr_bots_request(jira_id, request, x_api_key)
+    try:
+        left = await asyncio.to_thread(qf_pr.bots_left, api, repo, number, bots, datetime.now(timezone.utc))
+        asked = [b["name"] for b in left["bots"] if b["step"] == "ask"]
+        for b in left["bots"]:
+            if b["step"] == "ask":
+                await asyncio.to_thread(api, "POST", f"https://api.github.com/repos/{repo}/issues/{number}/comments",
+                                        {"body": qf_pr.bot_ask(b["bot"])})
+    except RuntimeError as e:
+        raise HTTPException(502, str(e))
+    who = await asyncio.to_thread(_resolve_actor, request, x_api_key, body, _infer_project(jira_id))
+    _audit("ask_review_bot", who, jira_id=jira_id, bots=",".join(asked))
+    return {"asked": asked}
+
+
 @app.post("/api/pipelines/{jira_id}/request-review")
 async def request_pr_review(jira_id: str, request: Request, x_api_key: str = Header(default="")):
     """Ask people to review the ticket's PR. Peer review is additive: it
-    never gates the pipeline — approval stays the dashboard's own gate."""
+    never gates the pipeline — approval stays the dashboard's own gate. A PR
+    that was a draft for the review bots becomes ready for review."""
     _check_rate_limit(request)
     await _check_identity(request, x_api_key, jira_id)
     try:
@@ -8369,6 +8419,10 @@ async def request_pr_review(jira_id: str, request: Request, x_api_key: str = Hea
     try:
         _github_api("POST", f"https://api.github.com/repos/{repo}/pulls/{number}/requested_reviewers",
                     token, {"reviewers": logins})
+        if (_read_pr_info(jira_id) or {}).get("draft"):
+            pr = _github_api("GET", f"https://api.github.com/repos/{repo}/pulls/{number}", token)
+            if pr.get("draft"):
+                qf_pr.mark_ready(lambda method, url, data=None: _github_api(method, url, token, data), pr["node_id"])
     except RuntimeError as e:
         raise HTTPException(502, str(e))
     who = await asyncio.to_thread(_resolve_actor, request, x_api_key, body, _infer_project(jira_id))
@@ -8842,8 +8896,8 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
                 has_tests = any(f in all_files for f in file_groups["primary"] + file_groups["tier2"])
                 pr_body = _describe(owner_repo, _files_pr_text(jira_id, jira_url, all_files, has_tests),
                                     f"Generated with QualityFlow for {jira_id}.")
-            # An STP's PR waits as a draft for the team's review bot: the
-            # review loop fixes what it finds, then marks the PR ready.
+            # An STP's PR waits as a draft for the team's review bot, until
+            # the review loop or Ask for review marks it ready.
             pr_result = _push_and_pr(owner_repo, base_branch, all_files, title, pr_body,
                                      draft=bool(tests_target) and waits_for_bots(ROOT, jira_id))
 
@@ -8893,6 +8947,22 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
                 "number": tier2_pr_info.get("number"),
             }
         _write_pr_info(jira_id, pr_info)
+
+        # The fixes are on the PR now, so the review bots get their answers
+        # (what the refine wrote for each thread), as the review loop does.
+        replies = OUTPUTS / jira_id / "reviews" / f"{jira_id}_pr_replies.yaml"
+        if updating and replies.exists():
+            try:
+                as_me = lambda method, url, data=None: _github_api(method, url, token, data)  # noqa: E731
+                threads = [t for b in review_bots(ROOT, jira_id)
+                           for _, _, t in qf_pr.bot_threads(as_me, owner_repo, pr_info["number"], b)[0]]
+                _, errors = qf_pr.reply_in_threads(as_me, owner_repo, pr_info["number"], _read_yaml(replies).get("replies"),
+                                                   "\n".join(threads), qf_pr.LOOP_MARKER, _redact_url)
+                for e in errors:
+                    logger.warning("%s: %s", jira_id, e)
+                replies.unlink()  # said once
+            except Exception:  # the push itself went through
+                logger.exception("Could not answer the review bots on %s", pr_info.get("url"))
 
         # Slack notification
         _slack_pipeline_event(jira_id, "PR pushed",

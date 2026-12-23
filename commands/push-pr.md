@@ -68,10 +68,9 @@ dashboard writes: `url`, `number`, `target_repo`, `branch`, `stp_folder`,
    `gh pr create` with the description below.
 3. **Merged:** stop — the document now lives in its repo; change it there.
 
-When the project's `pr_autofix` toggle is on and its `project.yaml` lists
-`pr_review_bots`, open the STP's PR (not the tests') with `--draft` and record
-`draft: true` in `pr_info.yaml`: the review loop marks it ready once those bots
-have nothing open. Say so in the output, and that people are asked after that.
+When the project's `project.yaml` lists `pr_review_bots`, open the STP's PR (not
+the tests') with `--draft` and record `draft: true` in `pr_info.yaml`: people are
+asked once those bots have nothing open. Say so in the output.
 
 Record the result in `pr_info.yaml`, with `pushed_blobs` set to each file's
 `git hash-object` value, so the next update can detect edits on the PR.
@@ -103,6 +102,18 @@ With no template, the same content goes under `## What this PR does` and
 ## Output
 
 The PR URL(s), opened or updated, and anything skipped with the reason.
+With `pr_review_bots`, the next step is the bot, then people:
+
+- `uv run pipeline_runner.py review-loop --ticket {JIRA_ID} --until-ready` works
+  through the bot's comments, waits for its next free review when it runs out,
+  and marks the PR ready at the end.
+- `uv run pipeline_runner.py pr-check {JIRA_ID}` only shows what the bot left
+  (exit 0 when nothing). `--ask` requests a review it owes, `--ready` marks the
+  PR ready when it is done.
+
+Before you ask people for a review, run `pr-check`. When it is not done, say
+what is open and ask the person whether to go ahead anyway.
+
 Next steps: ask reviewers on the PR (`gh pr edit {n} --add-reviewer ...`, or
 the dashboard's Ask for review), then fold their comments in with
 `/fix-pr {PR_URL}` — it edits the document on the PR and syncs the local copy.
