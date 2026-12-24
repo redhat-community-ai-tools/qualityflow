@@ -7067,6 +7067,22 @@ def _ticket_maintenance(jira_id: str):
             _tickets_in_maintenance.discard(jira_id)
 
 
+def _generate_wrote_nothing(jira_id: str) -> bool:
+    """After "Generate a new STP": True when the run left the STP it was to
+    replace, or pulled the team's in again. The record saying it is the team's
+    is then put back, so the page and Push to PR keep treating it as theirs."""
+    stp, source = _artifact_path(jira_id, "stp"), _artifact_path(jira_id, "stp_source")
+    if source.exists():
+        return True
+    before = _latest_previous(stp)
+    if not before or before.read_bytes() != stp.read_bytes():
+        return False
+    kept = before.parent / source.name
+    if kept.exists():
+        shutil.copy2(kept, source)
+    return True
+
+
 def _run_phase_background(jira_id: str, phase: str, model: str = "",
                           request_id: str | None = None, creds: dict | None = None,
                           runtime: str | None = None, actor: str = "-", rereview: bool = False,
@@ -7125,6 +7141,10 @@ def _run_phase_background(jira_id: str, phase: str, model: str = "",
             # ponytail: 1s slack for coarse-mtime filesystems.
             review = _artifact_path(jira_id, phase)
             produced = review.exists() and review.stat().st_mtime >= run_started - 1
+        if generate and produced and _generate_wrote_nothing(jira_id):
+            produced = False
+            result = dict(result, verdict=None, output="No new STP was written: this is still the team's STP. "
+                          "Generate it again. The run said: " + (result.get("output") or "nothing"))
         final_status = "completed" if produced else "blocked"
 
         def _mark_completed(state):

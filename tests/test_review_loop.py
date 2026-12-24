@@ -363,6 +363,34 @@ def test_generate_is_refused_once_an_std_was_built_from_the_imported_stp(env, mo
     assert r.status_code == 409, r.text
 
 
+@pytest.mark.parametrize("wrote, status", [("same", "blocked"), ("imported", "blocked"), ("new", "completed")])
+def test_generate_that_wrote_no_new_stp_is_not_complete(env, monkeypatch, wrote, status):
+    """It ended without error and the team's text is still there: say so."""
+    import pipeline_runner
+    _stp_only(env, "RL-33")
+    stp = _stp(env, "RL-33")
+    src = stp.parent / "RL-33_stp_source.yaml"
+    old = stp.parent / ".previous-20261224000000"
+    old.mkdir()
+    (old / stp.name).write_text(stp.read_text())
+    (old / src.name).write_text("path: stps/x/a.md\n")
+
+    def run(*a, **k):
+        if wrote != "same":
+            stp.write_text("# another\n")
+        if wrote == "imported":
+            src.write_text("path: stps/x/a.md\n")
+        return {"output": "All done.", "verdict": "APPROVED"}
+    monkeypatch.setattr(pipeline_runner, "run_phase", run)
+    ui._run_phase_background("RL-33", "stp", generate=True)
+    phase = ui._read_state(ui._state_dir("RL-33") / "pipeline_state.yaml")["phases"]["stp"]
+    assert phase["status"] == status
+    assert src.exists() is (status == "blocked")
+    if status == "blocked":
+        assert phase["output"].startswith("No new STP was written") and "All done." in phase["output"]
+        assert "verdict" not in phase
+
+
 def test_background_passes_generate_to_the_runner(env, monkeypatch):
     import pipeline_runner
     got = {}
