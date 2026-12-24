@@ -8,6 +8,7 @@ shows the entries you have not seen in a pop-up, and all of them under What's ne
 - When your team already has a test plan for a ticket, QualityFlow uses it instead of writing a new one. The dashboard now says so when the run ends and on the ticket's page, with a **Generate a new STP** button next to it.
 - **Generate a new STP** now starts from scratch: from Jira, the pull requests and the code, never from the STP you already have. Sign-offs start empty.
 - When **Generate a new STP** ends without a new test plan, the dashboard says so instead of showing it as complete.
+- When a restart of the dashboard stops **Generate a new STP**, your team's STP stays in place and is still shown as your team's.
 
 ## 2026-12-23: One button to clear the review bot's comments
 

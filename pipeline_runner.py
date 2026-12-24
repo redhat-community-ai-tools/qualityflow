@@ -779,10 +779,9 @@ def _from_scratch(jira_id):
     in reach: a run that found one took it for its own unfinished draft and
     edited it, the product manager's dated sign-offs included. The files come
     back when the run leaves no new STP; the .previous-* copies always do.
-    ponytail: moved beside the ticket's folder, so a killed process leaves them
-    in outputs/.aside-<ticket>-*; put them back by hand."""
+    They wait in outputs/.aside-<ticket>-*, where a killed process leaves them:
+    the dashboard's next start puts them back (put_back_set_aside)."""
     ticket = _outputs_dir() / jira_id
-    plan = ticket / "stp" / f"{jira_id}_test_plan.md"
     old = [p for sub in ("stp", "reviews") for p in sorted((ticket / sub).glob("*"))
            if sub == "stp" or p.name.startswith((".previous", f"{jira_id}_stp_"))]
     aside = Path(tempfile.mkdtemp(prefix=f".aside-{jira_id}-", dir=_outputs_dir())) if old else None
@@ -792,18 +791,32 @@ def _from_scratch(jira_id):
     try:
         yield
     finally:
-        written = plan.is_file()
-        for p in old:
-            if (p.name.startswith(".previous") or not written) and not p.exists():
-                p.parent.mkdir(parents=True, exist_ok=True)
-                os.rename(aside / p.parent.name / p.name, p)
-        if aside:
-            shutil.rmtree(aside, ignore_errors=True)
-        if written:  # nobody has signed a plan that was just written
-            text = plan.read_text(encoding="utf-8")
-            blank = _FILLED_SIGN_OFF_RE.sub(r"\1[Name/Date]", text)
-            if blank != text:
-                plan.write_text(blank, encoding="utf-8")
+        _put_back(aside, ticket)
+
+
+def _put_back(aside, ticket):
+    """End of a --generate run: the earlier STP returns unless a new one was written."""
+    plan = ticket / "stp" / f"{ticket.name}_test_plan.md"
+    written = plan.is_file()
+    if aside:
+        for p in sorted(aside.glob("*/*")):
+            back = ticket / p.parent.name / p.name
+            if (p.name.startswith(".previous") or not written) and not back.exists():
+                back.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(p, back)
+        shutil.rmtree(aside, ignore_errors=True)
+    if written:  # nobody has signed a plan that was just written
+        text = plan.read_text(encoding="utf-8")
+        blank = _FILLED_SIGN_OFF_RE.sub(r"\1[Name/Date]", text)
+        if blank != text:
+            plan.write_text(blank, encoding="utf-8")
+
+
+def put_back_set_aside(outputs):
+    """What a killed --generate run left in outputs/.aside-<ticket>-*, back in
+    its ticket. Only when no run is going: the dashboard calls it as it starts."""
+    for aside in Path(outputs).glob(".aside-*-*"):
+        _put_back(aside, Path(outputs) / aside.name[len(".aside-"):].rsplit("-", 1)[0])
 
 
 def run_phase(model, jira_id, phase, creds=None, runtime=None, isolate=False,
