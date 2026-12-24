@@ -21,6 +21,7 @@ front instead of stranding every artifact in a tree nothing reads.
 
 See SESSION-pipeline-runner-HANDOFF.md for the full contract and host prereqs.
 """
+import contextlib
 import json
 import os
 import re
@@ -767,6 +768,44 @@ LSP_GUIDANCE = ("On a Go repo, look symbols up with definition/references by nam
                 "out on a large repo. Do not retry a code-analysis call that timed out on the same "
                 "server: carry on, and say which lookup is missing.")
 
+# A sign-off line somebody filled in; a placeholder ("[Name/Date]"), "N/A" or "None" is not one.
+_FILLED_SIGN_OFF_RE = re.compile(
+    r"(\*(?:Sign-off(?: \([^)*\n]*\))?|PM/Lead Agreement):\*[ \t]*)(?!\[|n/?a\b|none\b)\S.*", re.I)
+
+
+@contextlib.contextmanager
+def _from_scratch(jira_id):
+    """An stp run with --generate starts with none of the ticket's earlier STP
+    in reach: a run that found one took it for its own unfinished draft and
+    edited it, the product manager's dated sign-offs included. The files come
+    back when the run leaves no new STP; the .previous-* copies always do.
+    ponytail: moved beside the ticket's folder, so a killed process leaves them
+    in outputs/.aside-<ticket>-*; put them back by hand."""
+    ticket = _outputs_dir() / jira_id
+    plan = ticket / "stp" / f"{jira_id}_test_plan.md"
+    old = [p for sub in ("stp", "reviews") for p in sorted((ticket / sub).glob("*"))
+           if sub == "stp" or p.name.startswith((".previous", f"{jira_id}_stp_"))]
+    aside = Path(tempfile.mkdtemp(prefix=f".aside-{jira_id}-", dir=_outputs_dir())) if old else None
+    for p in old:
+        (aside / p.parent.name).mkdir(exist_ok=True)
+        os.rename(p, aside / p.parent.name / p.name)
+    try:
+        yield
+    finally:
+        written = plan.is_file()
+        for p in old:
+            if (p.name.startswith(".previous") or not written) and not p.exists():
+                p.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(aside / p.parent.name / p.name, p)
+        if aside:
+            shutil.rmtree(aside, ignore_errors=True)
+        if written:  # nobody has signed a plan that was just written
+            text = plan.read_text(encoding="utf-8")
+            blank = _FILLED_SIGN_OFF_RE.sub(r"\1[Name/Date]", text)
+            if blank != text:
+                plan.write_text(blank, encoding="utf-8")
+
+
 def run_phase(model, jira_id, phase, creds=None, runtime=None, isolate=False,
               rereview=False, generate=False):
     """Run one pipeline phase via Claude Code, Cursor, Codex, or EnMaaS.
@@ -903,7 +942,8 @@ def run_phase(model, jira_id, phase, creds=None, runtime=None, isolate=False,
     #   concurrent run's agent has a shell) can read both this 0600 file and
     #   /proc/<pid>/environ; the mode only stops a DIFFERENT uid. Real fix is a
     #   process/uid boundary per run (a Job per run) or serialized runs — not now.
-    with tempfile.TemporaryDirectory(prefix="qf-gac-") as tmpdir:
+    scratch = _from_scratch(jira_id) if phase == "stp" and generate else contextlib.nullcontext()
+    with scratch, tempfile.TemporaryDirectory(prefix="qf-gac-") as tmpdir:
         env = _env_for(creds, isolate)
         if repositories is not None:
             env = scoped_environment(repositories, env)

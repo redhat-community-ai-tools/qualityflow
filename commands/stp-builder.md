@@ -59,6 +59,16 @@ generating a second one.
 Skip this step when `$ARGUMENTS` has `--generate`, or the project has no
 `design_docs_repo` (and no `--stp`).
 
+**`--generate` means from scratch.** The user wants a new STP, not an edit of
+the one there is. Write it from Jira, the PRs, the code and the template only.
+Never open, copy from or continue an earlier STP for this ticket: not
+`{JIRA_ID}_test_plan.md` or any other file already in `outputs/{JIRA_ID}/stp/`
+(they are an earlier run's, not a draft to resume), not a `.previous-*` copy,
+not the team's file in `design_docs_repo` (a checkout has it too). Collect
+everything again. Every `*Sign-off:*` and `*PM/Lead Agreement:*` line stays
+`[Name/Date]`: nobody has signed the new plan. Pass this rule on to every
+subagent you start.
+
 1. **Find it.** With `--stp <url>` (a GitHub blob or pull request file URL),
    that file. Otherwise search `design_docs_repo` (`full_name`, `default_branch`)
    for a Markdown file that names `{JIRA_ID}`, leaving out the template
