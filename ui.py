@@ -7231,6 +7231,11 @@ def _run_phase_background(jira_id: str, phase: str, model: str = "",
     except Exception as e:
         _pipeline_run_failures[phase] += 1
         logger.error(f"Pipeline error for {jira_id}/{phase}: {e}")
+        if generate:
+            try:
+                _generate_wrote_nothing(jira_id)  # still the team's STP: say so again
+            except OSError:
+                logger.exception("Could not put the import record back for %s", jira_id)
         # Write error to state file so UI can show it (atomic)
         state_file = _state_dir(jira_id) / "pipeline_state.yaml"
         error_msg = str(e)[:500]

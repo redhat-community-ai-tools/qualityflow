@@ -391,6 +391,73 @@ def test_generate_that_wrote_no_new_stp_is_not_complete(env, monkeypatch, wrote,
         assert "verdict" not in phase
 
 
+@pytest.mark.parametrize("ends", ["new", "nothing", "timeout"])
+def test_generate_starts_without_the_earlier_stp(tmp_path, monkeypatch, ends):
+    """The run never sees the ticket's earlier STP, and gets it back only when it wrote none."""
+    import subprocess
+    import pipeline_runner as pr
+    monkeypatch.setenv("QF_RUNNER", "cli")
+    monkeypatch.setenv("QF_OUTPUTS_DIR", str(tmp_path))
+    monkeypatch.setattr(pr, "_check_outputs_aligned", lambda: None)
+    t = tmp_path / "PROJ-1"
+    before = {"stp/PROJ-1_test_plan.md": "# old\n", "stp/PROJ-1_jira_data.yaml": "a: 1\n",
+              "stp/.previous-1/PROJ-1_test_plan.md": "# older\n", "reviews/PROJ-1_stp_review.md": "old review\n",
+              "reviews/.previous-1/PROJ-1_stp_review.md": "older review\n",
+              "reviews/PROJ-1_std_review.md": "std\n", "state/pipeline_state.yaml": "jira_id: PROJ-1\n"}
+    for rel, text in before.items():
+        (t / rel).parent.mkdir(parents=True, exist_ok=True)
+        (t / rel).write_text(text)
+    seen = []
+
+    def run(argv, **k):
+        if argv[0] != "claude":
+            return subprocess.CompletedProcess(argv, 1, "", "")
+        seen.extend(str(p.relative_to(t)) for p in t.rglob("*") if p.is_file())
+        assert not any("old" in p.read_text() for p in t.rglob("*") if p.is_file())
+        if ends == "timeout":
+            raise subprocess.TimeoutExpired(argv, 1)
+        if ends == "new":
+            (t / "stp").mkdir(exist_ok=True)
+            (t / "stp/PROJ-1_test_plan.md").write_text(
+                "- *Sign-off:* Jane Roe / 2026-Sep-06\n- *Sign-off (Quality Owner or Product Manager):* Jane Roe\n"
+                "- *PM/Lead Agreement:* [Name/Date]\n- *Sign-off:* N/A\n- *Sign-off:*\n- Reviewer: Jane Roe\n")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    monkeypatch.setattr(pr.subprocess, "run", run)
+    if ends == "timeout":
+        with pytest.raises(RuntimeError):
+            pr.run_phase("", "PROJ-1", "stp", runtime="claude", generate=True)
+    else:
+        pr.run_phase("", "PROJ-1", "stp", runtime="claude", generate=True)
+    assert sorted(s for s in seen if not s.startswith(".runs/")) == ["reviews/PROJ-1_std_review.md", "state/pipeline_state.yaml"]
+    after = {str(p.relative_to(t)): p.read_text() for p in t.rglob("*") if p.is_file() and ".runs" not in p.parts}
+    if ends == "new":
+        assert after.pop("stp/PROJ-1_test_plan.md") == (
+            "- *Sign-off:* [Name/Date]\n- *Sign-off (Quality Owner or Product Manager):* [Name/Date]\n"
+            "- *PM/Lead Agreement:* [Name/Date]\n- *Sign-off:* N/A\n- *Sign-off:*\n- Reviewer: Jane Roe\n")
+        for gone in ("stp/PROJ-1_test_plan.md", "stp/PROJ-1_jira_data.yaml", "reviews/PROJ-1_stp_review.md"):
+            before.pop(gone)
+    assert after == before
+    assert not list(tmp_path.glob(".aside-*"))
+
+
+def test_generate_that_fails_leaves_the_stp_marked_as_the_teams(env, monkeypatch):
+    import pipeline_runner
+    _stp_only(env, "RL-34")
+    stp = _stp(env, "RL-34")
+    src = stp.parent / "RL-34_stp_source.yaml"
+    old = stp.parent / ".previous-20261224000000"
+    old.mkdir()
+    (old / stp.name).write_text(stp.read_text())
+    (old / src.name).write_text("path: stps/x/a.md\n")
+
+    def run(*a, **k):
+        raise RuntimeError("timed out")
+    monkeypatch.setattr(pipeline_runner, "run_phase", run)
+    ui._run_phase_background("RL-34", "stp", generate=True)
+    assert ui._read_state(ui._state_dir("RL-34") / "pipeline_state.yaml")["phases"]["stp"]["status"] == "failed"
+    assert src.exists()
+
+
 def test_background_passes_generate_to_the_runner(env, monkeypatch):
     import pipeline_runner
     got = {}
