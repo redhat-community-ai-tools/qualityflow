@@ -527,6 +527,12 @@ async def _lifespan(_app: FastAPI):
                 phase["error"] = "Interrupted by dashboard restart"
         return data
 
+    try:
+        import pipeline_runner
+        pipeline_runner.put_back_set_aside(OUTPUTS)
+    except Exception as e:
+        logger.warning("Startup reconciliation could not put an earlier STP back: %s", e)
+
     _reconciled = 0
     n_pipelines = 0
     for _jid, _state_file in _iter_state_files():
@@ -537,6 +543,12 @@ async def _lifespan(_app: FastAPI):
                    for p in _data.get("phases", {}).values()):
                 _atomic_yaml_update(_state_file, _fail_stuck_phases)
                 _reconciled += 1
+                _data = _read_state(_state_file)
+            _stp = _data.get("phases", {}).get("stp")
+            if (isinstance(_stp, dict) and _stp.get("status") == "failed"
+                    and str(_stp.get("error")).startswith("Interrupted by dashboard")
+                    and _artifact_path(_jid, "stp").is_file()):
+                _generate_wrote_nothing(_jid)  # still the team's STP: say so again
         except Exception as e:
             logger.warning("Startup reconciliation skipped %s: %s", _state_file, e)
     if _reconciled:

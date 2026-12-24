@@ -906,6 +906,34 @@ def test_startup_fails_phases_left_in_progress_by_a_dead_process(env, monkeypatc
     assert _phase(canonical, "stp") == {"status": "completed", "verdict": "APPROVED"}
 
 
+@pytest.mark.parametrize("ends", ["restart", "shutdown", "new", "edited"])
+def test_startup_keeps_the_teams_stp_after_a_killed_generate(env, monkeypatch, ends):
+    """A restart that kills "Generate a new STP" leaves the team's STP, marked as theirs."""
+    phase = {"status": "in_progress"} if ends == "restart" else {
+        "status": "failed", "error": "Interrupted by dashboard shutdown"}
+    state = _seed_ticket(env, "REC-9", {"stp": phase})
+    stp = ui._artifact_path("REC-9", "stp")
+    src = ui._artifact_path("REC-9", "stp_source")
+    aside = ui.OUTPUTS / ".aside-REC-9-ab_12xyz" / "stp"
+    (aside / ".previous-20261224000000").mkdir(parents=True)
+    (aside / stp.name).write_text("# team's, edited\n" if ends == "edited" else "# team's\n")
+    (aside / ".previous-20261224000000" / stp.name).write_text("# team's\n")
+    (aside / ".previous-20261224000000" / src.name).write_text("path: stps/x/a.md\n")
+    stp.unlink(missing_ok=True)
+    if ends == "new":
+        stp.parent.mkdir(parents=True, exist_ok=True)
+        stp.write_text("# new\n")
+
+    _run_startup(monkeypatch)
+    _run_startup(monkeypatch)  # a second start changes nothing
+
+    assert _phase(state, "stp")["status"] == "failed"
+    assert stp.read_text() == {"new": "# new\n", "edited": "# team's, edited\n"}.get(ends, "# team's\n")
+    assert src.exists() == (ends in ("restart", "shutdown"))
+    assert (stp.parent / ".previous-20261224000000" / stp.name).exists()
+    assert not list(ui.OUTPUTS.glob(".aside-*"))
+
+
 def test_startup_survives_a_corrupt_state_file(env, monkeypatch):
     good = _seed_ticket(env, "REC-3", {"stp": {"status": "in_progress"}})
     bad = env / "REC-4" / "state" / "pipeline_state.yaml"
