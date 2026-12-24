@@ -5332,12 +5332,15 @@ EOF</code></pre>
         // The team's own STP, pulled in from its design-docs repo instead of generated.
         var src = (detail && detail.stp_source) || null;
         var srcHtml = src && /^https:\/\//.test(src.url || '')
-            ? '<div class="mt-3 text-xs text-qf-muted">STP: the team\'s own, from ' +
+            ? '<div class="mt-3 bg-qf-accent/10 border border-qf-accent/30 rounded-lg p-3 text-sm text-qf-text flex flex-wrap items-center justify-between gap-3">' +
+              '<div>This is the team\'s existing STP. QualityFlow did not write a new one.' +
+              '<div class="text-xs text-qf-muted mt-0.5">From ' +
               '<a href="' + escapeHtml(src.url) + '" target="_blank" rel="noopener" class="text-qf-accent hover:underline">' +
               escapeHtml((src.repo || '') + '/' + (src.path || '')) + '</a>' +
               (src.merged ? ' (merged)' : src.pull_request ? ' (<a href="' + escapeHtml(src.pull_request) +
               '" target="_blank" rel="noopener" class="text-qf-accent hover:underline">open PR</a>)' : '') +
-              ' · <button onclick="generateNewStp(\'' + escapeHtml(jiraId) + '\')" class="text-qf-accent hover:underline">Generate a new STP instead</button></div>'
+              '</div></div><button onclick="generateNewStp(\'' + escapeHtml(jiraId) + '\')" ' +
+              'class="px-3 py-1.5 rounded-md bg-qf-accent hover:bg-blue-500 text-white text-xs font-medium transition-colors">Generate a new STP</button></div>'
             : '';
 
         // Repo config layers (.qualityflow/ in the team's repos): which applied, and
@@ -6635,6 +6638,7 @@ EOF</code></pre>
         }
 
         var pipeline = pipelines.find(function(p) { return p.jira_id === jiraId; });
+        var teamStp = null;
 
         _runningPhases[key] = true;
         showRunOverlay(jiraId, phaseName);
@@ -6738,7 +6742,11 @@ EOF</code></pre>
                 // Exited 0 but produced no artifact (gate/prereq/toggle) — show why.
                 showToast(meta.label + ' did not run: ' + (result.output || 'blocked'), 'warning');
             } else {
-                showCompletionBanner(meta, result.verdict, jiraId, result.progress || []);
+                // A run that found the team's own STP wrote nothing: say that, not "complete".
+                if (phaseName === 'stp') {
+                    try { teamStp = (await api('/api/pipelines/' + encodeURIComponent(jiraId))).stp_source; } catch (_) {}
+                }
+                if (!teamStp) showCompletionBanner(meta, result.verdict, jiraId, result.progress || []);
             }
             updateFaviconBadge();
             updateTabTitle();
@@ -6750,6 +6758,16 @@ EOF</code></pre>
             await refreshData();
             if (selectedPipeline === jiraId) {
                 showPipelineDetail(jiraId);
+            }
+            if (teamStp) {
+                _showStyledConfirm({
+                    title: 'No new STP was written for ' + jiraId,
+                    message: 'Your team already has an STP for this ticket (' + (teamStp.path || 'in its repo') + '), so QualityFlow used that one. ' +
+                        'To get a new one, generate it now. The team\'s STP stays in its repo, and you can compare the two under "What changed".',
+                    cancelLabel: 'Keep the team\'s STP',
+                    confirmLabel: 'Generate a new STP',
+                    onConfirm: function() { runPhase(jiraId, 'stp', { generate: true }); }
+                });
             }
         } catch (err) {
             console.error('[QF] runPhase error:', err);
@@ -8179,7 +8197,7 @@ EOF</code></pre>
             '<h3 class="text-lg font-semibold text-qf-text mb-2">' + escapeHtml(opts.title || 'Confirm') + '</h3>' +
             '<p class="text-sm text-qf-muted mb-5">' + escapeHtml(opts.message) + '</p>' +
             '<div class="flex gap-3 justify-end">' +
-            '<button id="scCancel" class="px-4 py-2 text-sm rounded-lg border border-qf-border text-qf-muted hover:text-qf-text hover:border-qf-text/30 transition-colors">Cancel</button>' +
+            '<button id="scCancel" class="px-4 py-2 text-sm rounded-lg border border-qf-border text-qf-muted hover:text-qf-text hover:border-qf-text/30 transition-colors">' + escapeHtml(opts.cancelLabel || 'Cancel') + '</button>' +
             '<button id="scOk" class="px-4 py-2 text-sm rounded-lg text-white font-medium transition-colors ' + (opts.confirmClass || 'bg-qf-accent hover:bg-blue-500') + '">' + escapeHtml(opts.confirmLabel || 'Confirm') + '</button>' +
             '</div></div>';
         document.body.appendChild(overlay);
