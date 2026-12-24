@@ -6,6 +6,7 @@ shows the entries you have not seen in a pop-up, and all of them under What's ne
 ## 2026-12-24: Clear when no new test plan was written
 
 - When your team already has a test plan for a ticket, QualityFlow uses it instead of writing a new one. The dashboard now says so when the run ends and on the ticket's page, with a **Generate a new STP** button next to it.
+- When **Generate a new STP** ends without a new test plan, the dashboard says so instead of showing it as complete.
 
 ## 2026-12-23: One button to clear the review bot's comments
 
