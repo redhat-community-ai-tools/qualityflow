@@ -1,7 +1,7 @@
 ---
 name: push-pr
 description: Open or update the pull requests that put a ticket's STP in the team's design-docs repo and its generated tests in the team's tests repo — never in the QualityFlow repo
-argument-hint: <JIRA-ID> [--folder <stps subfolder>] [--name <file name>]
+argument-hint: <JIRA-ID> [--folder <stps subfolder>] [--name <file name>] [--pr <url>]
 allowed-tools: Read, Bash, Glob, Grep, Skill
 ---
 
@@ -15,6 +15,9 @@ committed to the QualityFlow repo: `outputs/` stays a local working copy.
 
 `$ARGUMENTS`: a Jira ID, optionally `--folder <name>` (the `stps/` subfolder
 in the design-docs repo, e.g. the owning SIG's).
+
+`--pr <url>` connects a PR someone opened by hand in the design-docs repo, so
+it is updated and no second one is opened (the dashboard's **Connect a PR**).
 
 ## Step 0: Resolve the project
 
@@ -58,7 +61,18 @@ from there (`gh repo fork --remote=false`, then push to the fork).
 dashboard writes: `url`, `number`, `target_repo`, `branch`, `stp_folder`,
 `pushed_blobs`, and `tier2_pr` for the tests PR).
 
-1. **Open PR exists:** check out its branch, and before writing each file
+0. **`--pr <url>`:** stop if `pr_info.yaml` already records an open PR, if this
+   PR is not open or not in `design_docs_repo`, or if you cannot push to its
+   head repo. Find its STP (`stps/<folder>/<name>.md`, not removed; ask which
+   when there are several). If its text differs from the ticket's STP, ask which
+   to continue with; the PR's replaces the local file, after a copy of the old
+   one goes to `stp/.previous-<YYYYmmddHHMMSS>/`, and its review and approval no
+   longer count. Then record `connected: true`, `push_repo` (the head repo),
+   `branch` (its own branch), `target_repo`, `url`, `number`, `state`, `files`,
+   `stp_folder` and `pushed_blobs` (that file's current blob sha), plus
+   `connected_head` (the head commit) unless the ticket's own text was kept.
+   Say it is connected, and stop: running this command again updates it.
+1. **Open PR exists:** (a connected one is on `branch` in `push_repo`) check out its branch, and before writing each file
    compare the branch's current blob sha (`git rev-parse HEAD:<path>`) with
    `pushed_blobs[<path>]`. If they differ, someone edited it on the PR: stop
    and say so — never overwrite a reviewer's change. Otherwise write the

@@ -132,11 +132,13 @@ Resources are deployed to `.claude/` and/or `.cursor/` directories. The `config/
     never a test run); `verification` passed|failed|skipped on the codegen
     phase, which the dashboard labels experimental until it passes
 
-/push-pr {JIRA_ID} [--folder <stps subfolder>]
+/push-pr {JIRA_ID} [--folder <stps subfolder>] [--pr <url>]
   → opens or updates the PRs that put the STP in the team's design-docs repo
     (stps/<folder>/{JIRA_ID}.md) and verified tests in its tests repo; never
     commits to the QualityFlow repo. The dashboard's Push to PR does the same,
     and updates an open PR in place (refusing to overwrite edits made on it).
+    `--pr` (Connect a PR on the dashboard) uses one a person opened by hand,
+    on its own branch, instead of opening a second.
     A new PR's description fills the repo's own pull request template (what
     the PR adds, counted from the STP; its enhancement link) and leaves the
     rest of the template to the person

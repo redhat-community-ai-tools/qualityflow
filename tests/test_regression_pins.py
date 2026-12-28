@@ -27,6 +27,7 @@ Run:
   uv run --python 3.11 --with pytest --with-requirements requirements.txt \\
       python -m pytest tests/test_regression_pins.py -q
 """
+import base64
 import json
 import os
 import re
@@ -849,6 +850,113 @@ def test_update_refuses_to_overwrite_a_change_made_on_the_pr(env, captured_reque
     r = client.post(f"/api/pipelines/{jid}/push-pr", headers=HDR, json={"github_token": TOKEN})
     assert r.status_code == 409, r.text
     assert "changed on the PR" in r.json()["detail"]
+
+
+def _hand_opened_pr(monkeypatch, text, push=True, files=("stps/sig-x/feature.md",), state="open"):
+    """A PR someone opened from their fork, on a branch of their own. Returns
+    the calls made to GitHub; each write is answered with a sha."""
+    calls = []
+
+    def api(method, url, token, data=None):
+        calls.append((method, url.split("api.github.com/repos/")[1], data))
+        path = calls[-1][1]
+        if method != "GET":
+            return {"sha": "c" * 40}
+        if path.endswith("/files?per_page=100"):
+            return [{"filename": "stps/sig-x/old.md", "status": "removed"}] + [{"filename": f, "status": "added"} for f in files]
+        if "/pulls/" in path:
+            return {"state": state, "number": 7, "html_url": "https://github.com/w8org/design-docs/pull/7", "draft": True,
+                    "base": {"ref": "main"}, "head": {"ref": "my-stp", "sha": "a" * 40, "repo": {"full_name": "alice/design-docs"}}}
+        if "/contents/" in path:
+            return {"sha": ui._git_blob_sha(text), "content": base64.b64encode(text.encode()).decode()}
+        if "/git/commits/" in path:
+            return {"tree": {"sha": "d" * 40}}
+        return {"permissions": {"push": push}}
+    monkeypatch.setattr(ui, "_github_api", api)
+    monkeypatch.setattr(ui, "_github_api_get", lambda url, token="", anonymous=False:
+                        {"object": {"sha": "a" * 40}} if url.endswith("alice/design-docs/git/ref/heads/my-stp")
+                        else {"sha": ui._git_blob_sha(text)} if "/contents/" in url else None)
+    monkeypatch.setattr(ui, "_GITHUB_TOKEN", "")
+    return calls
+
+
+def _connect_ticket(env, jid):
+    import shutil
+    _seed_canonical(env, jid, phases={"stp": {"status": "completed"}})
+    shutil.rmtree(env / jid / "std")
+    shutil.rmtree(env / jid / "python-tests")
+    _seed_repos_yaml(ui.CONFIG, "example", primary="w8org/tests", design_docs="w8org/design-docs")
+    return lambda **b: client.post(f"/api/pipelines/{jid}/connect-pr", headers=HDR, json={
+        "url": "https://github.com/w8org/design-docs/pull/7/files", "github_token": TOKEN, **b})
+
+
+def test_a_pr_opened_by_hand_is_connected_and_then_updated_in_place(env, monkeypatch):
+    jid = "CONN-1"
+    connect, calls = _connect_ticket(env, jid), _hand_opened_pr(monkeypatch, "# the PR's plan\n")
+    stp = ui._artifact_path(jid, "stp")
+    before = stp.read_text()
+    # Different texts: nothing is touched until the person says which one stays.
+    assert connect().json() == {"status": "differs", "path": "stps/sig-x/feature.md"}
+    assert stp.read_text() == before and ui._read_pr_info(jid) is None
+
+    r = connect(keep="pr").json()
+    assert r["status"] == "connected" and r["stp_replaced"]
+    assert stp.read_text() == "# the PR's plan\n"
+    assert any(p.read_text() == before for p in stp.parent.glob(".previous-*/*.md")), "the old STP is kept"
+    assert client.get(f"/api/pipelines/{jid}").json()["phases"]["stp"]["review_stale"]
+    info = ui._read_pr_info(jid)
+    assert (info["branch"], info["push_repo"], info["stp_folder"]) == ("my-stp", "alice/design-docs", "sig-x")
+    assert "draft" not in info, "a person's own draft is never set ready for them"
+    assert not [c for c in calls if c[0] != "GET"], "connecting writes nothing to GitHub"
+    assert connect().status_code == 409  # one open PR per ticket
+
+    stp.write_text("# refined\n")
+    calls.clear()
+    r = client.post(f"/api/pipelines/{jid}/push-pr", headers=HDR, json={"github_token": TOKEN})
+    assert r.status_code == 200 and r.json()["status"] == "updated", r.text
+    writes = [c for c in calls if c[0] != "GET"]
+    assert all(c[1].startswith("alice/design-docs/git/") for c in writes), writes  # no new PR, no fork sync
+    assert writes[0][2]["tree"][0]["path"] == "stps/sig-x/feature.md"
+    assert writes[-1][:2] == ("PATCH", "alice/design-docs/git/refs/heads/my-stp")
+    info = ui._read_pr_info(jid)
+    assert info["connected"] and info["branch"] == "my-stp" and info["number"] == 7
+
+
+def test_a_connected_pr_whose_branch_is_gone_gets_no_new_branch(env, monkeypatch):
+    jid = "CONN-4"
+    connect, calls = _connect_ticket(env, jid), _hand_opened_pr(monkeypatch, "# plan\n")
+    connect(keep="pr")
+    monkeypatch.setattr(ui, "_github_api_get", lambda url, token="", anonymous=False: None)
+    r = client.post(f"/api/pipelines/{jid}/push-pr", headers=HDR, json={"github_token": TOKEN})
+    assert r.status_code == 409 and "my-stp" in r.json()["detail"], r.text
+    assert not [c for c in calls if c[0] != "GET"]
+
+
+def test_connecting_a_pr_can_keep_the_tickets_own_stp(env, monkeypatch):
+    jid = "CONN-2"
+    connect = _connect_ticket(env, jid)
+    _hand_opened_pr(monkeypatch, "# the PR's plan\n", files=("stps/sig-x/a.md", "stps/sig-x/b.md"))
+    before = ui._artifact_path(jid, "stp").read_text()
+    assert connect().json() == {"status": "choose", "files": ["stps/sig-x/a.md", "stps/sig-x/b.md"]}
+    assert connect(path="README.md").status_code == 400
+    r = connect(path="stps/sig-x/b.md", keep="ticket").json()
+    assert r["status"] == "connected" and not r["stp_replaced"]
+    assert ui._artifact_path(jid, "stp").read_text() == before
+    assert "connected_head" not in ui._read_pr_info(jid)  # the bot loop waits for the ticket's text to be pushed
+
+
+def test_a_pr_that_cannot_be_updated_is_not_connected(env, monkeypatch):
+    jid = "CONN-3"
+    connect = _connect_ticket(env, jid)
+    for code, setup, extra in ((400, {}, {"url": "https://github.com/other/repo/pull/7"}),
+                               (400, {}, {"url": "https://github.com/w8org/design-docs/issues/7"}),
+                               (403, {"push": False}, {}), (409, {"state": "closed"}, {}), (409, {"files": ()}, {})):
+        _hand_opened_pr(monkeypatch, "# x\n", **setup)
+        assert connect(keep="pr", **extra).status_code == code, (setup, extra)
+    ui._artifact_path(jid, "stp_source").write_text("repo: w8org/design-docs\n")
+    _hand_opened_pr(monkeypatch, "# x\n")
+    assert connect(keep="pr").status_code == 409  # the team's own STP
+    assert ui._read_pr_info(jid) is None
 
 
 def test_git_blob_sha_matches_git():

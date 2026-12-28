@@ -1793,7 +1793,7 @@ def _review_plan(key, info, label, token, named=False):
         raise _Skip("%s was already answered %d times; a person's comment starts it again" % (", ".join(bots), _BOT_ROUNDS))
     message = qf_pr.github_api("GET", "%s/repos/%s/git/commits/%s" % (qf_pr.API, head_repo, head["sha"]),
                                token).get("message") or ""
-    if not message.startswith(qf_pr.COMMIT_PREFIX):
+    if not message.startswith(qf_pr.COMMIT_PREFIX) and head["sha"] != info.get("connected_head"):
         raise _Skip("the branch has a commit QualityFlow did not make (%s %r); not building over it"
                     % (head["sha"][:7], message.splitlines()[0][:60] if message else ""))
     return {"url": pr.get("html_url") or info.get("url"), "repo": head_repo,
@@ -1995,8 +1995,10 @@ def review_loop(label, limit, model="", runtime=None, dry_run=False, waits=None,
             break
         key = info_file.parent.parent.name
         info = qf_pr.read_yaml(info_file)
-        if not (info.get("target_repo") and info.get("number") and info.get("branch") == "qualityflow/" + key.lower()):
-            continue  # not a PR QualityFlow opened
+        # A PR QualityFlow opened, or one a person connected and now names.
+        if not (info.get("target_repo") and info.get("number") and (info.get("branch") == "qualityflow/" + key.lower()
+                                                                    or (ticket and info.get("connected")))):
+            continue
         try:
             plan = _review_plan(key, info, label, token, named=bool(ticket))
         except _Skip as s:

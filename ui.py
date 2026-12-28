@@ -5331,6 +5331,43 @@ _MAX_EDIT_CONTENT_BYTES = 512 * 1024
 _MAX_EDIT_BODY_BYTES = 4 * 1024 * 1024
 
 
+def _save_document(jira_id: str, kind: str, path: Path, content: str, actor: str, claimed_name: str) -> None:
+    """Replace the STP or STD with a person's text: snapshot the old one, record
+    who, mark the review stale and drop the gate decision. The caller holds
+    _ticket_maintenance and has run _refuse_if_downstream_built."""
+    now = datetime.now(timezone.utc)
+    _snapshot_to_previous(path, now.strftime("%Y%m%d%H%M%S"))
+    _atomic_write_text(path, content)
+
+    def _mark_edited(state):
+        if not state:
+            state = {"jira_id": jira_id, "project": _infer_project(jira_id), "phases": {}}
+        if not isinstance(state.get("phases"), dict):
+            state["phases"] = {}
+        doc = state["phases"].get(kind)
+        if not isinstance(doc, dict):
+            doc = state["phases"][kind] = {"status": "completed"}
+        ts = now.isoformat()
+        doc["edited_ts"] = ts
+        doc["edited_by"] = actor
+        entry = {"ts": ts, "by": actor}
+        if claimed_name and claimed_name != actor:
+            doc["edited_name"] = entry["claimed_name"] = claimed_name  # display only — not identity
+        else:
+            doc.pop("edited_name", None)
+        history = doc.get("edit_history") if isinstance(doc.get("edit_history"), list) else []
+        doc["edit_history"] = (history + [entry])[-_HISTORY_CAP:]
+        # The review describes the text before this edit — counts included.
+        doc["review_stale"] = True
+        doc.pop("findings", None)
+        state["updated"] = ts
+        return state
+
+    _atomic_yaml_update(_state_dir(jira_id) / "pipeline_state.yaml", _mark_edited)
+    _drop_gate_decision(jira_id, kind)
+    _invalidate_state_caches()  # the snapshot copy bypasses _atomic_write_text
+
+
 @app.put("/api/artifacts/{jira_id}/{phase}")
 async def edit_artifact(jira_id: str, phase: str, request: Request, x_api_key: str = Header(default="")):
     """Save a human edit of the STP or STD (the path segment is the document's
@@ -5388,37 +5425,7 @@ async def edit_artifact(jira_id: str, phase: str, request: Request, x_api_key: s
                                      "or another member's edit) — reload it and re-apply your change.")
         _refuse_if_downstream_built(jira_id, kind)
 
-        now = datetime.now(timezone.utc)
-        _snapshot_to_previous(path, now.strftime("%Y%m%d%H%M%S"))
-        _atomic_write_text(path, content)
-
-        def _mark_edited(state):
-            if not state:
-                state = {"jira_id": jira_id, "project": _infer_project(jira_id), "phases": {}}
-            if not isinstance(state.get("phases"), dict):
-                state["phases"] = {}
-            doc = state["phases"].get(kind)
-            if not isinstance(doc, dict):
-                doc = state["phases"][kind] = {"status": "completed"}
-            ts = now.isoformat()
-            doc["edited_ts"] = ts
-            doc["edited_by"] = actor
-            entry = {"ts": ts, "by": actor}
-            if claimed_name and claimed_name != actor:
-                doc["edited_name"] = entry["claimed_name"] = claimed_name  # display only — not identity
-            else:
-                doc.pop("edited_name", None)
-            history = doc.get("edit_history") if isinstance(doc.get("edit_history"), list) else []
-            doc["edit_history"] = (history + [entry])[-_HISTORY_CAP:]
-            # The review describes the text before this edit — counts included.
-            doc["review_stale"] = True
-            doc.pop("findings", None)
-            state["updated"] = ts
-            return state
-
-        _atomic_yaml_update(_state_dir(jira_id) / "pipeline_state.yaml", _mark_edited)
-        _drop_gate_decision(jira_id, kind)
-        _invalidate_state_caches()  # the snapshot copy bypasses _atomic_write_text
+        _save_document(jira_id, kind, path, content, actor, claimed_name)
         _audit("edit_artifact", actor, jira_id=jira_id, kind=kind, bytes=len(encoded),
                claimed_name=claimed_name or "-")
         return {"status": "saved", "sha": _file_sha(path), "has_previous": True, "review_stale": True}
@@ -8855,6 +8862,106 @@ async def take_over_pipeline(jira_id: str, request: Request, x_api_key: str = He
     return {"owner": data["owner"], "shared_with": data["shared_with"]}
 
 
+_PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)(?:[/?#].*)?")
+
+
+@app.post("/api/pipelines/{jira_id}/connect-pr")
+async def connect_pr(jira_id: str, request: Request, x_api_key: str = Header(default="")):
+    """Record a PR someone opened by hand as this ticket's, so Push to PR,
+    the review notes and the bot loop use it instead of opening a second one.
+
+    Body: {url}, plus what an earlier answer asked for: `path` ("choose": the
+    PR has several STPs) and `keep` ("differs": the PR's STP is not the
+    ticket's), "pr" to take the PR's text into the ticket or "ticket" to keep
+    the ticket's, which the next push puts on the PR. Nothing is written to
+    GitHub here."""
+    _check_rate_limit(request)
+    await _check_identity(request, x_api_key, jira_id)
+    if not re.match(r"^[A-Z]+-\d+$", jira_id):
+        raise HTTPException(400, f"Invalid Jira ID format: {jira_id}")
+    try:
+        body = (await request.json()) or {}
+    except Exception:
+        body = {}
+    project_id = _infer_project(jira_id)
+    repo = _get_target_repo(project_id, "design_docs").get("full_name")
+    if not repo:
+        raise HTTPException(400, "This project has no design-docs repo, so it has no STP pull request to connect.")
+    m = _PR_URL.fullmatch(str(body.get("url") or "").strip())
+    if not m or m[1].lower() != repo.lower():
+        raise HTTPException(400, f"Paste the address of a pull request in {repo}: https://github.com/{repo}/pull/<number>")
+    old = _read_pr_info(jira_id) or {}
+    if old.get("url") and old.get("state") == "open":
+        raise HTTPException(409, f"{jira_id} already has an open pull request: {old['url']}")
+    stp = _artifact_path(jira_id, "stp")
+    if not stp.exists():
+        raise HTTPException(404, f"No STP for {jira_id} yet")
+    if _artifact_path(jira_id, "stp_source").exists():
+        raise HTTPException(409, "This STP is the team's own, pulled in from its repo. Generate a new STP first.")
+    token = str(body.get("github_token") or "").strip() or ("" if _members_isolated() else _GITHUB_TOKEN)
+    if not token:
+        raise HTTPException(400, "Paste your GitHub token in Settings first: the PR is updated as you.")
+    get = lambda path: asyncio.to_thread(_github_api, "GET", f"https://api.github.com/repos/{path}", token)  # noqa: E731
+
+    try:
+        pr = await get(f"{repo}/pulls/{m[2]}")
+        head = pr.get("head") or {}
+        head_repo = (head.get("repo") or {}).get("full_name")
+        if pr.get("state") != "open" or not head_repo:
+            raise HTTPException(409, "That pull request is not open, or its branch is gone.")
+        if not ((await get(head_repo)).get("permissions") or {}).get("push"):
+            raise HTTPException(403, f"Your GitHub account cannot push to {head_repo}, where this pull request's "
+                                     "branch is. The person who opened it has to connect it.")
+        # ponytail: the PR's first 100 files; page through when an STP PR is bigger than that.
+        stps = [f["filename"] for f in await get(f"{repo}/pulls/{m[2]}/files?per_page=100")
+                if f.get("status") != "removed" and re.fullmatch(r"stps/[A-Za-z0-9][A-Za-z0-9._-]*/.+\.md", f["filename"])]
+        if not stps:
+            raise HTTPException(409, "That pull request adds or changes no STP (stps/<folder>/<name>.md).")
+        path = str(body.get("path") or "") or (stps[0] if len(stps) == 1 else "")
+        if not path:
+            return {"status": "choose", "files": stps}
+        if path not in stps:
+            raise HTTPException(400, "That file is not an STP of the pull request")
+        blob = await get(f"{head_repo}/contents/{urllib.parse.quote(path)}?ref={head['sha']}")
+    except RuntimeError as e:
+        raise HTTPException(502, str(e))
+    try:
+        theirs = base64.b64decode(blob.get("content") or "").decode()
+    except ValueError:
+        theirs = ""
+    if not theirs.strip() or len(theirs.encode()) > _MAX_EDIT_CONTENT_BYTES:
+        raise HTTPException(409, f"Could not read {path} from the pull request (empty, not text, or over 512 KB).")
+
+    who = await asyncio.to_thread(_actor_identity, request, x_api_key, body, project_id)
+    keep = body.get("keep")
+    with _ticket_maintenance(jira_id):
+        same = stp.read_text(errors="replace").strip() == theirs.strip()
+        if not same and keep not in ("pr", "ticket"):
+            return {"status": "differs", "path": path}
+        if not same and keep == "pr":
+            _refuse_if_downstream_built(jira_id, "stp")
+            _save_document(jira_id, "stp", stp, theirs, who["actor"],
+                           who["actor_name"] or str(body.get("display_name") or "").strip()[:120])
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        info = {
+            "jira_id": jira_id, "project_id": project_id, "platform": "github", "connected": True,
+            "branch": head["ref"], "push_repo": head_repo, "base_branch": (pr.get("base") or {}).get("ref") or "main",
+            "target_repo": repo, "url": pr["html_url"], "number": pr["number"], "state": "open",
+            "created": pr.get("created_at") or now, "updated": now,
+            "files": [path], "stp_folder": path.split("/")[1],
+            # The PR's file as it is now: a later change on the PR is not overwritten.
+            "pushed_blobs": {path: blob["sha"]},
+        }
+        # Not `draft`: that marks a PR QualityFlow holds for the review bots and
+        # may set ready itself. A person's own draft stays theirs.
+        if same or keep == "pr":  # the bot loop may build on this commit: the ticket has its text
+            info["connected_head"] = head["sha"]
+        _write_pr_info(jira_id, info)
+    _invalidate_state_caches()
+    _audit("connect_pr", who["actor"], jira_id=jira_id, url=info["url"], keep="same" if same else keep)
+    return {"status": "connected", "pr": info, "stp_replaced": not same and keep == "pr"}
+
+
 @app.post("/api/pipelines/{jira_id}/push-pr")
 async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(default="")):
     """Push pipeline outputs to the team's GitHub repo and open a PR.
@@ -9013,14 +9120,18 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
                          draft: bool = False) -> dict:
             """Push files to fork (or upstream if allowed) and create a PR."""
             # Resolve where to push — fork or upstream
-            push_repo = _github_resolve_fork(upstream_repo, token)
+            # A PR someone opened by hand keeps its own branch, wherever it is;
+            # the tests' PR in another repo is QualityFlow's as usual.
+            connected = updating and existing.get("connected") and upstream_repo == existing.get("target_repo")
+            branch = existing["branch"] if connected else branch_name
+            push_repo = existing["push_repo"] if connected else _github_resolve_fork(upstream_repo, token)
             is_fork = push_repo != upstream_repo
 
             # Base off the repo we push to, so parent objects exist there.
             # A stale fork lacks upstream's latest objects, so create-ref would
             # 404 — sync it to upstream first (best-effort; no-op if current or
             # pushing straight to upstream).
-            if is_fork:
+            if is_fork and not connected:
                 try:
                     _github_api("POST", f"https://api.github.com/repos/{push_repo}/merge-upstream", token, {"branch": base_branch})
                 except RuntimeError:
@@ -9031,14 +9142,17 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
             head_sha = None
             if updating:
                 ref = _github_api_get(f"https://api.github.com/repos/{push_repo}/git/ref/heads/"
-                                      f"{urllib.parse.quote(branch_name, safe='')}", token)
+                                      f"{urllib.parse.quote(branch, safe='')}", token)
                 head_sha = ((ref or {}).get("object") or {}).get("sha")
+                if connected and not head_sha:
+                    raise HTTPException(409, f"Could not read the PR's branch {branch} in {push_repo}: "
+                                             "it was deleted, or your GitHub token cannot see it.")
             file_list = "\n".join(f"  - {f['path']}" for f in files)
             commit_msg = (f"{qf_pr.COMMIT_PREFIX} {'update' if head_sha else 'test artifacts'} for {jira_id}\n\n"
                           f"Files:\n{file_list}\n\nGenerated by QualityFlow pipeline.")
             if head_sha:
                 try:
-                    qf_pr.commit_on_branch(push_repo, branch_name, head_sha, files,
+                    qf_pr.commit_on_branch(push_repo, branch, head_sha, files,
                                            existing.get("pushed_blobs") or {}, commit_msg, token,
                                            api=_github_api, get=_github_api_get)
                 except qf_pr.EditedOnPR as e:
@@ -9054,6 +9168,8 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
                 _github_create_branch(push_repo, branch_name, commit_sha, token)
                 _github_update_ref(push_repo, branch_name, commit_sha, token)
 
+            if connected:
+                return {k: existing.get(k) for k in ("url", "number", "state")}
             # Create PR on upstream — head is 'user:branch' for forks, 'branch' for same-repo
             push_user = push_repo.split("/")[0]
             head_ref = f"{push_user}:{branch_name}" if is_fork else branch_name
@@ -9100,7 +9216,7 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
         pr_info = {
             "jira_id": jira_id,
             "project_id": project_id,
-            "branch": branch_name,
+            "branch": existing["branch"] if updating and existing.get("connected") else branch_name,
             "base_branch": base_branch,
             "target_repo": owner_repo,
             "platform": platform,
@@ -9120,7 +9236,7 @@ async def push_to_pr(jira_id: str, request: Request, x_api_key: str = Header(def
         if pr_result.get("draft"):
             pr_info["draft"] = True
         if updating:  # what the review loop keeps here
-            pr_info.update({k: existing[k] for k in ("comments_pulled_at", "bot_rounds", "bot_done", "draft") if existing.get(k)})
+            pr_info.update({k: existing[k] for k in ("comments_pulled_at", "bot_rounds", "bot_done", "draft", "connected", "push_repo") if existing.get(k)})
         if tier2_pr_info:
             pr_info["tier2_pr"] = {
                 "target_repo": tier2_target["full_name"],
