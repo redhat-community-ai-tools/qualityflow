@@ -5023,6 +5023,12 @@ EOF</code></pre>
         } else if (hasArtifacts) {
             actionsHtml += pushBtnHtml;
         }
+        // A PR opened by hand: connect it, so nothing opens a second one.
+        if (hasArtifacts && !teamStp && detail.docs_repo && !(prInfo && prInfo.url && (prInfo.state || 'open') === 'open')) {
+            actionsHtml +=
+                '<button onclick="connectPR(\'' + escapeHtml(jiraId) + '\')" title="Use a pull request you opened by hand instead of opening a new one" ' +
+                'class="border border-qf-purple/50 text-qf-purple hover:bg-qf-purple/20 text-sm px-3 py-1.5 rounded-md transition-colors">Connect a PR</button>';
+        }
 
         // Separator
         actionsHtml += '<div class="w-px h-6 bg-qf-border/50"></div>';
@@ -7344,6 +7350,54 @@ EOF</code></pre>
                 } catch (e) { showToast('Could not take the ticket over: ' + e.message, 'error'); }
             }
         });
+    }
+
+    // -----------------------------------------------------------------------
+    // Connect a PR opened by hand
+    // -----------------------------------------------------------------------
+    // answers: what has been asked so far ({url, path, keep}).
+    async function connectPR(jiraId, answers) {
+        if (!answers) {
+            _showStyledPrompt({
+                title: 'Connect a pull request',
+                message: 'Paste the address of the pull request that has this STP. Update PR then changes that one, and no second one is opened.',
+                placeholder: 'https://github.com/<owner>/<repo>/pull/<number>',
+                note: 'Nothing changes on GitHub yet',
+                confirmLabel: 'Connect',
+                onSubmit: function(url) { connectPR(jiraId, { url: url.trim() }); }
+            });
+            return;
+        }
+        var again = function(extra) { connectPR(jiraId, Object.assign({}, answers, extra)); };
+        try {
+            var r = await api('/api/pipelines/' + encodeURIComponent(jiraId) + '/connect-pr', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(Object.assign({ github_token: getUserGithubToken(), display_name: _lsGet('qf_display_name') || '' },
+                                                   getUserJiraCreds(), answers))
+            });
+            if (r.status === 'choose') {
+                _showStyledPrompt({
+                    title: 'Which STP?', message: 'The pull request has more than one. Pick this ticket\'s.',
+                    choices: r.files, confirmLabel: 'Next', onSubmit: function(path) { again({ path: path }); }
+                });
+            } else if (r.status === 'differs') {
+                var theirs = 'The pull request\'s STP';
+                _showStyledPrompt({
+                    title: 'The two STPs are different',
+                    message: 'Which one should ' + jiraId + ' continue with? The pull request\'s replaces the one here (What changed shows the old one). ' +
+                             'If you keep this ticket\'s, the next Update PR replaces the one on the pull request.',
+                    choices: [theirs, 'This ticket\'s STP'], defaultValue: theirs, confirmLabel: 'Connect',
+                    onSubmit: function(pick) { again({ path: r.path, keep: pick === theirs ? 'pr' : 'ticket' }); }
+                });
+            } else {
+                showToast('PR #' + r.pr.number + ' is connected' + (r.stp_replaced ? ', and its STP is now this ticket\'s' : ''), 'success');
+                showPipelineDetail(jiraId);
+                refreshData();
+            }
+        } catch (e) {
+            showToast('Could not connect it: ' + e.message, 'error');
+        }
     }
 
     // -----------------------------------------------------------------------

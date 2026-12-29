@@ -3,6 +3,10 @@
 What changed for the people who use QualityFlow, newest first. The dashboard
 shows the entries you have not seen in a pop-up, and all of them under What's new.
 
+## 2026-12-28: Use a pull request you opened yourself
+
+- **Connect a PR**, on a ticket's page next to **Push to PR**, links a pull request you opened by hand to the ticket. **Update PR** then changes that one, so no second one is opened. When its test plan differs from the ticket's, you choose which one to continue with.
+
 ## 2026-12-24: Clear when no new test plan was written
 
 - When your team already has a test plan for a ticket, QualityFlow uses it instead of writing a new one. The dashboard now says so when the run ends and on the ticket's page, with a **Generate a new STP** button next to it.

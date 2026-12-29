@@ -539,6 +539,19 @@ def test_a_commit_quality_flow_did_not_make_is_never_built_over(loop, capsys):
     assert _info(loop)["comments_pulled_at"] == "2026-10-01T09:00:00Z"  # still to be read
 
 
+def test_a_connected_pr_is_worked_on_only_when_a_person_names_it(loop, capsys):
+    """Its last commit is a person's, but the ticket was given that very text."""
+    path = loop.out / KEY / "state" / "pr_info.yaml"
+    info = qf_pr.read_yaml(path)
+    info.update(connected=True, branch="my-stp", connected_head=loop.gh.pr["head"]["sha"])
+    path.write_text(yaml.dump(info))
+    loop.gh.pr["head"]["ref"] = "my-stp"
+    loop.gh.head_message = "net: new STP"
+    assert pipeline_runner.review_loop("qf-autofix", 2) == 0 and loop.runs == []
+    pipeline_runner.review_loop("qf-autofix", 2, ticket=KEY)
+    assert [r["key"] for r in loop.runs] == [KEY], capsys.readouterr().out
+
+
 def test_a_file_edited_on_the_pr_is_not_overwritten(loop, capsys):
     loop.gh.remote_blob = "0" * 40  # someone changed the STP on the PR
     assert pipeline_runner.review_loop("qf-autofix", 2) == 1  # a person has to look
